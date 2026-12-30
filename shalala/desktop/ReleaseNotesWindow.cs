@@ -32,14 +32,21 @@ internal sealed class ReleaseNotesWindow : Window
         var layout = new DockPanel();
         Content = layout;
 
-        var header = new StackPanel { Margin = new Thickness(30, 24, 30, 18) };
+        var top = new DockPanel { Margin = new Thickness(30, 24, 30, 18) };
+        top.Children.Add(new Image
+        {
+            Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Shalala.png")),
+            Width = 48, Height = 48, Margin = new Thickness(0, 3, 14, 0)
+        });
+        var header = new StackPanel();
+        top.Children.Add(header);
         var heading = Text("Что нового", 30, Brushes.White, FontWeights.SemiBold);
         System.Windows.Automation.AutomationProperties.SetHeadingLevel(
             heading, System.Windows.Automation.AutomationHeadingLevel.Level1);
         header.Children.Add(heading);
         header.Children.Add(Text($"Установленная версия {version}", 13, AccentText));
-        DockPanel.SetDock(header, Dock.Top);
-        layout.Children.Add(header);
+        DockPanel.SetDock(top, Dock.Top);
+        layout.Children.Add(top);
 
         var footer = new StackPanel { Margin = new Thickness(30, 14, 30, 20) };
         status.Margin = new Thickness(0, 0, 0, 10);
@@ -60,6 +67,9 @@ internal sealed class ReleaseNotesWindow : Window
         layout.Children.Add(footer);
 
         var notes = new StackPanel { Margin = new Thickness(30, 0, 30, 0) };
+        AddRelease(notes, "1.2.1",
+            "У Shalala появился свой логотип в плеере и на панели задач Windows.",
+            "Раздел слева теперь называется «Альбомы, артисты и папки». Так понятнее, почему рядом с альбомами видны имена исполнителей.");
         AddRelease(notes, "1.2.0",
             "Плеер загружает обновление в фоне и устанавливает его при закрытии.",
             "Если новая версия не запускается, плеер возвращается к предыдущей.",

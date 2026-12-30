@@ -87,7 +87,7 @@
       <DockPanel Margin="12,13,12,10">
         <StackPanel DockPanel.Dock="Top">
           <StackPanel Orientation="Horizontal" Margin="12,4,0,18" MouseLeftButtonDown="OnTitleDrag">
-            <TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="26" Foreground="{StaticResource Accent}" VerticalAlignment="Center" />
+            <Image Source="Shalala.png" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality" />
             <TextBlock Text="Shalala" FontSize="25" FontWeight="Bold" Margin="10,0,0,0" />
           </StackPanel>
           <Button x:Name="HomeNav" Style="{StaticResource Nav}" Tag="Home" Click="OnNavigate" Content="⌂     Главная" />
@@ -104,7 +104,7 @@
           <Border Height="1" Background="#2b2025" Margin="0,14,0,8" />
           <Button x:Name="ConnectButton" Style="{StaticResource Nav}" Click="OnConnect" Content="⦿     Войти в Shalala" />
           <TextBlock x:Name="StatusText" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="12,5,12,12" />
-          <TextBlock x:Name="SidebarHeading" Text="Альбомы" Foreground="{StaticResource Muted}" Margin="12,5,0,7" FontSize="12" />
+          <TextBlock x:Name="SidebarHeading" Text="Альбомы, артисты и папки" ToolTip="Если альбом не указан, треки группируются по исполнителю или папке с файлами." Foreground="{StaticResource Muted}" Margin="12,5,0,7" FontSize="12" />
         </StackPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="SidebarAlbums" /></ScrollViewer>
       </DockPanel>
