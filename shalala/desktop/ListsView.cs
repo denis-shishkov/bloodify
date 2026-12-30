@@ -264,11 +264,17 @@ public partial class MainWindow
                     DockPanel.SetDock(b, Dock.Right); row.Children.Add(b);
                 }
                 Edit("remove", "×", "Убрать из плейлиста");
-                Edit("down", "↓", "Ниже", i + 1 < list.Items.Length); Edit("up", "↑", "Выше", i > 0);
+                var details = InfoButton(song ?? new Song(item.Name, item.Artist,
+                    item.Track is long trackId ? CloudLibrary.CatalogPath(trackId) : CloudLibrary.AudioPath(item.Audio!.Value)));
+                DockPanel.SetDock(details, Dock.Right);
+                row.Children.Add(details);
+                EnableReorder(row, list, i);
                 var text = string.IsNullOrWhiteSpace(item.Artist) ? item.Name : item.Artist + " — " + item.Name;
+                if (song != null && item.Audio != null)
+                    text = string.IsNullOrEmpty(song.Artist) ? song.Title : song.Artist + " — " + song.Title;
                 var play = Chip((song == null ? "Нет аудио   " : "▶   ") + text, () => PlaySet(songs, index));
-                play.HorizontalContentAlignment = HorizontalAlignment.Left; play.IsEnabled = song != null; play.ToolTip = text;
-                row.Children.Add(play); CatalogRows.Children.Add(row);
+                play.HorizontalContentAlignment = HorizontalAlignment.Left; play.IsHitTestVisible = song != null; play.Focusable = song != null; play.ToolTip = text;
+                row.Children.Add(play);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

@@ -129,7 +129,10 @@ public sealed partial class CloudLibrary
             var parts = (item.GetProperty("name").GetString() ?? "Трек").Split(" — ", 2);
             var key = AudioPath(id);
             paths[key] = target;
-            Songs.Add(new Song(parts[^1], parts.Length == 2 ? parts[0] : "Shalala", key));
+            var tags = item.TryGetProperty("metadata", out var meta) ? meta.Deserialize<Dictionary<string, string>>() : null;
+            Songs.Add(new Song(tags?.GetValueOrDefault("title") ?? parts[^1],
+                tags?.GetValueOrDefault("artist") ?? (parts.Length == 2 ? parts[0] : "Shalala"), key)
+                { Album = tags?.GetValueOrDefault("album"), Year = tags?.GetValueOrDefault("year") });
             if (item.GetProperty("track") is { ValueKind: JsonValueKind.Number } track)
                 personal.TryAdd(track.GetInt64(), Songs[^1]);
         }

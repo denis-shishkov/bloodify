@@ -153,8 +153,8 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
         <Grid VerticalAlignment="Center">
           <Grid.ColumnDefinitions><ColumnDefinition Width="48" /><ColumnDefinition /><ColumnDefinition Width="34" /></Grid.ColumnDefinitions>
-          <Border x:Name="NowArt" CornerRadius="6" Width="46" Height="46" HorizontalAlignment="Left" />
-          <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+          <Border x:Name="NowArt" Cursor="Hand" ToolTip="О треке" MouseLeftButtonUp="OnTrackInfo" CornerRadius="6" Width="46" Height="46" HorizontalAlignment="Left" />
+          <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Cursor="Hand" MouseLeftButtonUp="OnTrackInfo" ToolTip="О треке, клипы и текст">
             <TextBlock x:Name="NowTitle" Text="Музыка с устройства" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="NowArtist" Text="Добавьте аудиофайлы" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" />
           </StackPanel>
@@ -180,10 +180,11 @@
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
           <TextBlock x:Name="TimeText" Text="0:00 / 0:00" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="12" />
+          <Button x:Name="KaraokeButton" Style="{StaticResource Icon}" Content="&#xE720;" ToolTip="Текст и караоке" AutomationProperties.Name="Текст и караоке" Click="OnKaraoke" IsEnabled="False" />
           <Button x:Name="SpectrumButton" Style="{StaticResource Icon}" Click="OnSpectrum" ToolTip="Визуализатор" Content="&#xE9D9;" />
           <Button Style="{StaticResource Icon}" Tag="Queue" Click="OnNavigate" ToolTip="Очередь" Content="&#xE90B;" />
           <Button x:Name="MuteButton" Style="{StaticResource Icon}" ToolTip="Громкость" Content="&#xE767;" Click="OnMute" Padding="6,8" />
-          <Slider x:Name="Volume" Width="74" Height="20" VerticalAlignment="Center" Minimum="0" Maximum="1" Value=".75"
+          <Slider x:Name="Volume" Width="58" Height="20" VerticalAlignment="Center" Minimum="0" Maximum="1" Value=".75"
                   AutomationProperties.Name="Громкость" ValueChanged="OnVolume" />
         </StackPanel>
       </Grid>

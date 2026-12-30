@@ -9,7 +9,11 @@ using Microsoft.Win32;
 
 namespace Shalala;
 
-public sealed record Song(string Title, string Artist, string Path);
+public sealed record Song(string Title, string Artist, string Path)
+{
+    public string? Album { get; init; }
+    public string? Year { get; init; }
+}
 
 public partial class MainWindow : Window
 {
@@ -66,6 +70,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             browsing?.Cancel();
+            coverRequest?.Cancel();
             spectrum?.Close();
             timer.Stop();
             player.Close();
@@ -200,7 +205,10 @@ public partial class MainWindow : Window
                 if (!visited.Add(path)) continue;
                 var name = Path.GetFileNameWithoutExtension(path);
                 var parts = name.Split(" - ", 2, StringSplitOptions.TrimEntries);
-                songs.Add(parts.Length == 2 ? new Song(parts[1], parts[0], path) : new Song(name, "", path));
+                var tags = LocalTags.Read(path, false);
+                songs.Add(new Song(tags.GetValueOrDefault("title") ?? parts[^1],
+                    tags.GetValueOrDefault("artist") ?? (parts.Length == 2 ? parts[0] : ""), path)
+                    { Album = tags.GetValueOrDefault("album"), Year = tags.GetValueOrDefault("year") });
             }
         }
         return songs;
@@ -316,6 +324,7 @@ public partial class MainWindow : Window
     }
 
     private static string CollectionName(Song song) =>
+        !string.IsNullOrWhiteSpace(song.Album) ? song.Album :
         IsStream(song.Path) ? (song.Artist.Length > 0 ? song.Artist : "Shalala") :
         Path.GetFileName(Path.GetDirectoryName(song.Path)) is { Length: > 0 } directory ? directory : "Файлы";
 
@@ -373,7 +382,9 @@ public partial class MainWindow : Window
         foreach (var (album, index) in albums.Select((item, index) => (item, index)))
         {
             var artwork = new ArtTile(index) { Height = 170, SnapsToDevicePixels = true };
-            var cover = new Border { CornerRadius = new CornerRadius(8), Child = artwork };
+            var cover = new Border { CornerRadius = new CornerRadius(8), Height = 170, Child = artwork };
+            if (index < 12 && browsing != null)
+                _ = LoadCollectionCover(cover, album.First(), browsing.Token);
             var panel = new StackPanel();
             panel.Children.Add(cover);
             panel.Children.Add(new TextBlock
@@ -453,6 +464,9 @@ public partial class MainWindow : Window
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+            var details = InfoButton(song);
+            Grid.SetColumn(details, 3); row.Children.Add(details);
             var plus = IsStream(song.Path) ? AddButton(SongKey(song)) : UploadButton(song);
             Grid.SetColumn(plus, 2); row.Children.Add(plus);
             var play = new Button
@@ -472,7 +486,7 @@ public partial class MainWindow : Window
             var title = Label(song.Title, 14);
             Grid.SetColumn(title, 1);
             inner.Children.Add(title);
-            var artist = Label(song.Artist, 12, muted);
+            var artist = Label(string.Join(" · ", new[] { song.Artist, song.Album, song.Year }.Where(s => !string.IsNullOrWhiteSpace(s))), 12, muted);
             artist.Margin = new Thickness(10, 0, 0, 0);
             Grid.SetColumn(artist, 2);
             inner.Children.Add(artist);
@@ -665,19 +679,7 @@ public partial class MainWindow : Window
     {
         PlaySymbol.Text = playing ? "\uE769" : "\uE768";
         spectrum?.SetTrack(Current?.Title ?? "Shalala", Current?.Artist ?? "");
-        NowTitle.Text = Current?.Title ?? "Музыка с устройства";
-        NowArtist.Text = Current is { } song
-            ? (song.Artist.Length > 0 ? song.Artist : IsStream(song.Path) ? "Shalala" : "Файл с устройства")
-            : "Добавьте аудиофайлы";
-        NowArt.Background = ArtTile.Gradient(0);
-        NowArt.Child = new TextBlock
-        {
-            Text = "\uE9D9",
-            FontFamily = new FontFamily("Segoe MDL2 Assets"),
-            FontSize = 20,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        UpdateTrackInfo();
         FavoriteButton.IsEnabled = Current is not null;
         FavoriteButton.Content = Current is { } active && IsLiked(active) ? "\uEB52" : "\uEB51";
         UpdatePosition();

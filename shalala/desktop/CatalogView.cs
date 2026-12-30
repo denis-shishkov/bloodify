@@ -291,6 +291,8 @@ public partial class MainWindow
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4), Background = Brush("#12ffb7c9") };
             var heart = Heart("track", t.Id, t.Name); DockPanel.SetDock(heart, Dock.Right); row.Children.Add(heart);
+            var details = InfoButton(new Song(t.Name, t.Credit, CloudLibrary.CatalogPath(t.Id)));
+            DockPanel.SetDock(details, Dock.Right); row.Children.Add(details);
             var plus = AddButton(new(t.Id, null));
             DockPanel.SetDock(plus, Dock.Right); row.Children.Add(plus);
             var has = playable.TryGetValue(t.Id, out var song);
