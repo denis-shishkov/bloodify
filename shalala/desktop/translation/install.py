@@ -34,7 +34,7 @@ if __name__ == "__main__":
     venv.create(ROOT / "env", with_pip=True)
     subprocess.run([ROOT / "env/Scripts/python.exe", "-m", "pip", "install",
                     "ctranslate2==4.9.5", "sentencepiece==0.2.3",
-                    "sacremoses==0.2.0", "subword-nmt==0.3.8"], check=True)
+                    "sacremoses==0.2.0", "subword-nmt==0.3.8", "langdetect==1.0.9"], check=True)
     with tempfile.TemporaryDirectory() as tmp:
         for pair in MODELS:
             path = Path(tmp) / f"{pair}.argosmodel"

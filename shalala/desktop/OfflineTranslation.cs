@@ -35,6 +35,7 @@ internal static class OfflineTranslation
         await errors;
         if (proc.ExitCode != 0) throw new IOException();
         var translated = JsonSerializer.Deserialize<string[]>(await result);
+        if (lang == "auto" && translated?.Length == 0) return "";
         if (translated?.Length != lines.Length) throw new IOException();
         return string.Join("\n", translated);
     }

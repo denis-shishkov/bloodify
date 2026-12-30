@@ -69,6 +69,7 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            SavePlayback();
             browsing?.Cancel();
             coverRequest?.Cancel();
             spectrum?.Close();
@@ -83,9 +84,12 @@ public partial class MainWindow : Window
         Render();
         UpdatePlayback();
         timer.Start();
+        _ = CheckUpdatesAsync(false);
         var paths = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        var restore = paths.Length == 0 || paths is ["--preview"] or ["--catalog"];
         if (paths is ["--catalog"]) Navigate(Page.Catalog);
-        if (CloudLibrary.Remembered) await RestoreProfile();
+        if (CloudLibrary.Remembered) await RestoreProfile(restore);
+        else if (restore) RestorePlayback();
         if (paths is ["--preview"] && !CloudLibrary.Connected) OnConnect(this, new RoutedEventArgs());
         else if (paths is ["--preview"]) Navigate(Page.Library);
         else if (paths.Length > 0 && paths is not ["--catalog"]) await AddPathsAsync(paths);
@@ -527,12 +531,11 @@ public partial class MainWindow : Window
         StartTrack(index);
     }
 
-    private void StartTrack(int index)
+    private void StartTrack(int index, bool resume = false)
     {
         currentIndex = index;
         var song = queue[index];
-        player.Close();
-        player.Open(new Uri(song.Path, UriKind.Absolute));
+        player.Open(new Uri(song.Path, UriKind.Absolute), resume);
         player.Play();
         playing = true;
         SetStatus("");
@@ -577,7 +580,7 @@ public partial class MainWindow : Window
         }
         if (player.Source is null)
         {
-            StartTrack(currentIndex);
+            StartTrack(currentIndex, resume: true);
             return;
         }
         if (playing) player.Pause();

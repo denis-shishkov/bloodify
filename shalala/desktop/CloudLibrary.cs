@@ -205,7 +205,13 @@ public sealed partial class CloudLibrary
     {
         var session = Active;
         if (!session.paths.TryGetValue(uri.AbsoluteUri, out var path) && !guest.paths.TryGetValue(uri.AbsoluteUri, out path))
-            throw new InvalidOperationException("Подключите фонотеку заново.");
+        {
+            if (!long.TryParse(uri.Segments.Last(), out var id) || id <= 0 || uri.AbsoluteUri != CatalogPath(id))
+                throw new InvalidOperationException("Подключите фонотеку заново.");
+            var allowed = await session.client.GetFromJsonAsync<Availability>("audio/availability?ids=" + id, token);
+            if (allowed?.Ids.Contains(id) != true) throw new InvalidOperationException("Запись недоступна.");
+            path = "audio/" + id;
+        }
         var bytes = await session.client.GetByteArrayAsync(path, token);
         return new MemoryStream(bytes, writable: false);
     }

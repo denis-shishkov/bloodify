@@ -14,16 +14,18 @@ public sealed class AudioEngine
     private CancellationTokenSource? loading;
     private double volume = .75;
     private bool playing;
+    private TimeSpan pendingPosition;
+    private Duration pendingDuration = Duration.Automatic;
     internal SpectrumAnalysis Spectrum { get; } = new();
     internal bool IsPlaying => playing && output is not null;
     public Uri? Source { get; private set; }
-    public Duration NaturalDuration => reader is null ? Duration.Automatic : new Duration(reader.TotalTime);
+    public Duration NaturalDuration => reader is null ? pendingDuration : new Duration(reader.TotalTime);
     public TimeSpan Position
     {
-        get => reader?.CurrentTime ?? TimeSpan.Zero;
+        get => reader?.CurrentTime ?? pendingPosition;
         set
         {
-            if (reader is null) return;
+            if (reader is null) { pendingPosition = value; return; }
             reader.CurrentTime = value;
             Spectrum.Reset();
         }
@@ -36,9 +38,18 @@ public sealed class AudioEngine
     public event EventHandler? MediaOpened, MediaEnded;
     public event EventHandler<Exception>? MediaFailed;
 
-    public async void Open(Uri uri)
+    internal void Prepare(TimeSpan position, Duration duration)
     {
+        pendingDuration = duration;
+        pendingPosition = position;
+    }
+
+    public async void Open(Uri uri, bool resume = false)
+    {
+        var position = pendingPosition;
+        var duration = pendingDuration;
         Close();
+        if (resume) Prepare(position, duration);
         Source = uri;
         var pending = loading = new CancellationTokenSource();
         var token = pending.Token;
@@ -57,6 +68,10 @@ public sealed class AudioEngine
                 new MediaFoundationReader(uri.LocalPath) : new StreamMediaFoundationReader(input), token);
             if (token.IsCancellationRequested) { decoded.Dispose(); return; }
             reader = decoded;
+            if (pendingPosition > TimeSpan.Zero && pendingPosition < reader.TotalTime)
+                reader.CurrentTime = pendingPosition;
+            pendingPosition = TimeSpan.Zero;
+            pendingDuration = Duration.Automatic;
             var samples = new SpectrumSampleProvider(reader.ToSampleProvider(), Spectrum);
             gain = new VolumeSampleProvider(samples) { Volume = (float)volume };
             var device = output = new WaveOutEvent { DesiredLatency = 150 };
@@ -85,6 +100,8 @@ public sealed class AudioEngine
         reader?.Dispose(); reader = null;
         buffer?.Dispose(); buffer = null;
         gain = null; Source = null;
+        pendingPosition = TimeSpan.Zero;
+        pendingDuration = Duration.Automatic;
         Spectrum.Reset();
     }
 }

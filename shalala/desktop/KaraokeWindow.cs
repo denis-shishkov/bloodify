@@ -42,6 +42,8 @@ internal sealed class KaraokeWindow : Window
     internal KaraokeWindow(string title, string artist, string lyrics, string translation,
         Func<TimeSpan> position, Func<TimeSpan> duration, Action<TimeSpan> seek, Action toggle)
     {
+        this.title = title;
+        this.artist = artist;
         this.position = position;
         this.duration = duration;
         this.seek = seek;
@@ -108,30 +110,35 @@ internal sealed class KaraokeWindow : Window
         actions.Children.Add(MakeButton("Пауза / играть", (_, _) => this.toggle()));
         actions.Children.Add(MakeButton("Открыть текст", (_, _) => Import(false)));
         actions.Children.Add(MakeButton("Открыть перевод", (_, _) => Import(true)));
-        var translate = MakeButton("Перевести на русский", (_, _) => { });
+        var online = new CheckBox
+        {
+            Content = "Автопоиск в LRCLIB", Foreground = Muted, IsChecked = !File.Exists(DisabledPath),
+            ToolTip = "При открытии караоке отправлять в LRCLIB только исполнителя и название",
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 12, 3)
+        };
+        online.Click += async (_, _) =>
+        {
+            try
+            {
+                if (online.IsChecked == true) File.Delete(DisabledPath);
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(DisabledPath)!);
+                    File.WriteAllText(DisabledPath, "off");
+                }
+            }
+            catch (Exception) { notice.Text = "Не удалось сохранить настройку автопоиска."; }
+            if (online.IsChecked == true) await LookupAsync();
+        };
+        actions.Children.Add(online);
+        actions.Children.Add(search);
+        search.Click += async (_, _) => await LookupAsync();
+        header.Children.Add(origin);
         var menu = new ContextMenu();
         foreach (var (language, code) in new[] { ("С английского", "en"), ("С испанского", "es") })
         {
             var choice = new MenuItem { Header = language };
-            choice.Click += async (_, _) =>
-            {
-                if (source.IsEmpty) { notice.Text = "Сначала откройте текст песни."; return; }
-                var original = source;
-                var previous = this.translation;
-                translate.IsEnabled = false;
-                notice.Text = "Перевожу на этом компьютере…";
-                try
-                {
-                    var text = await OfflineTranslation.Translate(lines.Select(l => l.Text).Where(s => s.Length > 0).ToArray(), code, lifetime.Token);
-                    if (source != original || this.translation != previous || !IsVisible) return;
-                    this.translation = new Lyrics(text);
-                    Rebuild();
-                    Refresh();
-                    notice.Text = "Машинный перевод · " + notice.Text;
-                }
-                catch (Exception) { notice.Text = "Перевод недоступен. Проверьте локальные модели или откройте готовый перевод."; }
-                finally { translate.IsEnabled = true; }
-            };
+            choice.Click += async (_, _) => await TranslateAsync(code);
             menu.Items.Add(choice);
         }
         translate.Click += (_, _) => { menu.PlacementTarget = translate; menu.IsOpen = true; };
@@ -145,11 +152,13 @@ internal sealed class KaraokeWindow : Window
 
         Content = layout;
         timer.Tick += (_, _) => Refresh();
-        Loaded += (_, _) =>
+        Loaded += async (_, _) =>
         {
             Rebuild();
             Refresh();
             timer.Start();
+            if (online.IsChecked == true && !source.IsTimed) await LookupAsync();
+            else if (!source.IsEmpty && this.translation.IsEmpty) await TranslateAsync("auto");
         };
         Closed += (_, _) => { timer.Stop(); lifetime.Cancel(); lifetime.Dispose(); };
         PreviewKeyDown += (_, e) =>
@@ -173,8 +182,90 @@ internal sealed class KaraokeWindow : Window
         };
     }
 
+    internal string Album { get; init; } = "";
+    internal double Seconds { get; init; }
+    private readonly string title, artist;
+    private static readonly string DisabledPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shalala", "lyrics-offline");
+    private readonly TextBlock origin = new() { Foreground = Accent, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+    private readonly Button translate = MakeButton("Перевести на русский", (_, _) => { });
+    private readonly Button search = MakeButton("Найти текст", (_, _) => { });
+    private string attribution = "";
+
+    private async Task LookupAsync()
+    {
+        if (!search.IsEnabled || source.IsTimed) return;
+        var before = source;
+        var token = lifetime.Token;
+        search.IsEnabled = false;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(artist) || string.IsNullOrWhiteSpace(title))
+                origin.Text = "Для поиска нужны исполнитель и название трека.";
+            else
+            {
+                origin.Text = "Ищу текст с таймкодами в LRCLIB…";
+                var length = duration().TotalSeconds;
+                var text = await OnlineLyrics.Find(artist, title, Album, length > 0 ? length : Seconds, token);
+                if (token.IsCancellationRequested || source != before) return;
+                var found = new Lyrics(text ?? "");
+                if ((source.IsEmpty && !found.IsEmpty) || (!source.IsEmpty && found.IsTimed && SameWords(source, found)))
+                {
+                    source = found;
+                    attribution = found.IsTimed ? "Текст и таймкоды · LRCLIB" : "Текст · LRCLIB";
+                    origin.Text = attribution;
+                    Rebuild();
+                    Refresh();
+                }
+                else origin.Text = source.IsEmpty ? "В LRCLIB нет подходящего текста." : "Подходящих таймкодов в LRCLIB нет.";
+            }
+        }
+        catch (Exception)
+        {
+            if (token.IsCancellationRequested || source != before) return;
+            origin.Text = "LRCLIB сейчас недоступен. Повторите поиск позже.";
+        }
+        finally { search.IsEnabled = !source.IsTimed; }
+        if (!source.IsEmpty && translation.IsEmpty) await TranslateAsync("auto");
+    }
+
+    private static bool SameWords(Lyrics first, Lyrics second)
+    {
+        static IEnumerable<string> Words(Lyrics l) => l.WithTranslation(new Lyrics(""), TimeSpan.Zero)
+            .Select(line => OnlineLyrics.Key(line.Text)).Where(line => line.Length > 0);
+        return Words(first).SequenceEqual(Words(second));
+    }
+
+    private async Task TranslateAsync(string code)
+    {
+        if (source.IsEmpty) { notice.Text = "Сначала откройте текст песни."; return; }
+        if (!translate.IsEnabled) return;
+        var original = source;
+        var previous = translation;
+        translate.IsEnabled = false;
+        var prior = notice.Text;
+        notice.Text = "Перевожу на этом компьютере…";
+        try
+        {
+            var text = await OfflineTranslation.Translate(lines.Select(l => l.Text).Where(s => s.Length > 0).ToArray(), code, lifetime.Token);
+            if (source != original || translation != previous || !IsVisible) return;
+            if (text.Length == 0) { notice.Text = prior; return; }
+            translation = new Lyrics(text);
+            Rebuild();
+            Refresh();
+            origin.Text = (attribution == "" ? "" : attribution + " · ") + "Машинный перевод";
+        }
+        catch (Exception)
+        {
+            if (source == original && translation == previous && IsVisible)
+                notice.Text = "Перевод недоступен. Проверьте локальные модели или откройте готовый перевод.";
+        }
+        finally { translate.IsEnabled = true; }
+    }
+
     private void Rebuild()
     {
+        search.Visibility = source.IsTimed ? Visibility.Collapsed : Visibility.Visible;
         active = -1;
         renderedDuration = duration();
         lines = source.WithTranslation(translation, renderedDuration);
@@ -298,7 +389,7 @@ internal sealed class KaraokeWindow : Window
         });
     }
 
-    private void Import(bool translated)
+    private async void Import(bool translated)
     {
         var dialog = new OpenFileDialog
         {
@@ -320,15 +411,19 @@ internal sealed class KaraokeWindow : Window
             }
 
             Imported?.Invoke(text, translated);
+            origin.Text = translated ? attribution : "";
             if (translated)
                 translation = imported;
             else
             {
+                attribution = "";
                 source = imported;
+                search.IsEnabled = true;
                 translation = new Lyrics("");
             }
             Rebuild();
             Refresh();
+            if (!translated) await TranslateAsync("auto");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -34,9 +34,21 @@ def translate(lines, pair):
 
 if __name__ == "__main__":
     data = json.load(sys.stdin.buffer)
-    if data["lang"] not in ("es", "en") or len(data["lines"]) > 600:
+    if data["lang"] not in ("es", "en", "auto") or len(data["lines"]) > 600:
         raise ValueError()
     texts = data["lines"]
+    if data["lang"] == "auto":
+        from langdetect import DetectorFactory, detect_langs, LangDetectException
+        DetectorFactory.seed = 0
+        sample = " ".join(dict.fromkeys(texts))[:10000]
+        try:
+            best = detect_langs(sample)[0] if len(sample) >= 30 else None
+        except LangDetectException:
+            best = None
+        if not best or best.prob < 0.85 or best.lang not in ("en", "es"):
+            print("[]")
+            sys.exit(0)
+        data["lang"] = best.lang
     if data["lang"] == "es":
         texts = translate(texts, "es_en")
     print(json.dumps(translate(texts, "en_ru")))

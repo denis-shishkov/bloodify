@@ -23,7 +23,7 @@ public partial class MainWindow
             CloudLibrary.Active.Listener?.Favorites.Any(x => x.Kind == "track" && x.Id == key.Track) == true;
     }
 
-    private async Task RestoreProfile()
+    private async Task RestoreProfile(bool restore)
     {
         ConnectButton.IsEnabled = false;
         var cloud = new CloudLibrary();
@@ -31,6 +31,7 @@ public partial class MainWindow
         {
             await cloud.RestoreAsync();
             cloud.Use(); ApplyProfile();
+            if (restore && IsLoaded) RestorePlayback();
         }
         catch (SessionExpiredException) { cloud.Stop(); SetStatus("Сеанс истёк. Войдите снова."); }
         catch (Exception) { cloud.Stop(); SetStatus("Профиль недоступен. Проверьте соединение."); }
@@ -50,7 +51,7 @@ public partial class MainWindow
         if (CloudLibrary.Connected) return true;
         if (!ConnectButton.IsEnabled) return false;
         if (new AccountWindow(this).ShowDialog() != true) return false;
-        ApplyProfile(); return true;
+        ApplyProfile(); RestorePlayback(); return true;
     }
     private void OnConnect(object sender, RoutedEventArgs e)
     {
@@ -76,6 +77,7 @@ public partial class MainWindow
     private async void Expire(CloudLibrary cloud, bool expired = true)
     {
         if (!CloudLibrary.Connected || cloud != CloudLibrary.Active) return;
+        SavePlayback();
         ConnectButton.IsEnabled = false;
         var task = CloudLibrary.LogoutAsync();
         browsing?.Cancel();

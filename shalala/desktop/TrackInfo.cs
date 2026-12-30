@@ -154,7 +154,11 @@ public partial class MainWindow
                 data.GetValueOrDefault("translation") ?? "", () => player.Position,
                 () => player.NaturalDuration.HasTimeSpan ? player.NaturalDuration.TimeSpan : TimeSpan.Zero,
                 time => { if (player.NaturalDuration.HasTimeSpan && time <= player.NaturalDuration.TimeSpan) player.Position = time; },
-                () => OnPlay(this, new RoutedEventArgs())) { Owner = this };
+                () => OnPlay(this, new RoutedEventArgs()))
+            {
+                Owner = this, Album = data.GetValueOrDefault("album") ?? "",
+                Seconds = double.TryParse(data.GetValueOrDefault("seconds"), out var length) ? length : 0
+            };
             karaoke.Imported += (text, translated) =>
             {
                 LyricFiles.Save(key, text, translated);
