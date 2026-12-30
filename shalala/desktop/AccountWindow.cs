@@ -70,7 +70,7 @@ internal sealed class AccountWindow : Window
             if (mode != "login") Input("Повторите пароль", repeat);
             if (mode != "reset") form.Children.Add(remember);
         }
-        else Text("На preview письма сохраняются на сервере. Ссылку для подтверждения можно получить у администратора стенда.", 13);
+        else Text("Скопируйте ссылку или код из письма в плеер. Срок действия — 30 минут.", 13);
         form.Children.Add(message);
         ActionButton(mode switch { "login" => "Войти", "register" or "recover" => "Запросить ссылку", "activate" => "Создать профиль", _ => "Сменить пароль" });
         if (mode == "login")
@@ -95,6 +95,7 @@ internal sealed class AccountWindow : Window
             "activate" or "reset" => new { ticket = key, name = name.Text.Trim(), password = password.Password, repeat = repeat.Password },
             _ => new { email = email.Text.Trim() }
         };
+        message.Foreground = MainWindow.Brush("#ff91a4");
         pending = true; form.IsEnabled = false; message.Text = "Подключение…";
         try
         {
@@ -103,7 +104,12 @@ internal sealed class AccountWindow : Window
                 cloud.Use(); pending = false; DialogResult = true; return;
             }
             if (action == "reset") { ShowForm("login"); message.Text = "Пароль изменён. Войдите в профиль."; }
-            else { ShowForm(action == "register" ? "activate" : "reset"); message.Text = "Запрос принят. Письма preview доступны администратору стенда."; }
+            else
+            {
+                ShowForm(action == "register" ? "activate" : "reset");
+                message.Foreground = Brushes.White;
+                message.Text = cloud.AccountMessage ?? "Вставьте ссылку или код из письма Shalala.";
+            }
         }
         catch (ProfileException failure) { message.Text = failure.Message; }
         catch (Exception) { message.Text = "Не удалось подключиться к Shalala. Попробуйте ещё раз."; }

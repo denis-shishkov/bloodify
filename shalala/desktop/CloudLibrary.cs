@@ -75,11 +75,14 @@ public sealed partial class CloudLibrary
         await RefreshAsync();
     }
 
+    internal string? AccountMessage { get; private set; }
+
     internal async Task<bool> AuthenticateAsync(string action, object fields, bool remember)
     {
         if (csrf == null) csrf = (await client.GetFromJsonAsync<JsonElement>("listener/state")).GetProperty("csrf").GetString();
         var state = await PostAsync<JsonElement>(action, fields);
         csrf = state.GetProperty("csrf").GetString();
+        AccountMessage = state.TryGetProperty("message", out var message) ? message.GetString() : null;
         if (state.GetProperty("user").ValueKind != JsonValueKind.Object) return false;
         try
         {
