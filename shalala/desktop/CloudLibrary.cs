@@ -9,7 +9,7 @@ using System.Text.Json;
 namespace Shalala;
 
 internal sealed record SavedItem(long? Track, Guid? Audio, string Name, string Artist);
-internal sealed record Playlist(Guid Id, string Name, SavedItem[] Items);
+internal sealed record Playlist(Guid Id, string Name, SavedItem[] Items, string? Description = null, string? Cover = null);
 internal sealed record Lists(Playlist[] Playlists, Guid[] LikedAudio);
 internal sealed class SessionExpiredException() : Exception("Сеанс завершён. Войдите снова.");
 internal sealed class ProfileException(string message) : Exception(message);

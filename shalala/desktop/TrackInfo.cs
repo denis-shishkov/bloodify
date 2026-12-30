@@ -202,37 +202,23 @@ public partial class MainWindow
         captions.Children.Add(name); captions.Children.Add(artist);
         var status = Text("Ищем сведения в Shalala…", 14, "#d4b8c2");
         body.Children.Add(status);
-        var sound = Text("", 14, "#ffb9cf");
-        body.Children.Add(sound);
-        SoundStatus? trackSound = null;
-        void UpdateSound()
+        void UpdateRecognizedTitle()
         {
-            var profileSound = cloud.GetSoundStatus(song.Path);
-            var latest = profileSound is { Pending: false } ? profileSound : trackSound ?? profileSound;
-            if (latest?.State is "acoustid" or "local" or "shazam" &&
+            if (cloud.GetSoundStatus(song.Path)?.State is "acoustid" or "local" or "shazam" or "verified" &&
                 cloud.Songs.FirstOrDefault(item => item.Path == song.Path) is { } recognized)
             {
                 name.Text = recognized.Title;
                 artist.Text = DisplayArtist(recognized.Artist);
             }
-            sound.Text = latest?.Describe() ?? "";
-            sound.Visibility = sound.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        UpdateSound();
-        cloud.SoundStatusesChanged += UpdateSound;
+        cloud.SoundStatusesChanged += UpdateRecognizedTitle;
         using var lifetime = new CancellationTokenSource();
-        window.Closed += (_, _) => { cloud.SoundStatusesChanged -= UpdateSound; lifetime.Cancel(); };
+        window.Closed += (_, _) => { cloud.SoundStatusesChanged -= UpdateRecognizedTitle; lifetime.Cancel(); };
         Button ActionButton(string label, Action click, bool primary = false)
         {
             var b = Chip(label, click, primary);
             b.Style = (Style)FindResource(typeof(Button));
             return b;
-        }
-        if (cloud.GetSoundStatus(song.Path) is { State: "review" or "verified", Pending: false })
-        {
-            var edit = ActionButton("Сравнить и исправить", () => { window.Close(); OpenReview(song); }, true);
-            edit.HorizontalAlignment = HorizontalAlignment.Left;
-            body.Children.Add(edit);
         }
         window.Loaded += async (_, _) =>
         {
@@ -240,10 +226,9 @@ public partial class MainWindow
             {
                 var tags = await (Current?.Path == song.Path && nowDetails != null ? nowDetails : cloud.TrackInfoAsync(song));
                 if (!window.IsVisible) return;
-                trackSound = SoundStatus.FromTags(tags);
                 LyricFiles.Load(cloud.Email + "|" + song.Path, tags);
                 name.Text = tags["title"]; artist.Text = DisplayArtist(tags["artist"]);
-                UpdateSound();
+                UpdateRecognizedTitle();
                 _ = Cover(cover, tags, lifetime.Token);
                 body.Children.Remove(status);
                 foreach (var (key, title) in new[] { ("album","Альбом"), ("year","Год"), ("albumYear","Год альбома"),

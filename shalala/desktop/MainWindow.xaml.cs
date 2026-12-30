@@ -45,7 +45,7 @@ public partial class MainWindow : Window
     private double lastVolume = .75;
     private Song? Current => currentIndex >= 0 && currentIndex < queue.Count ? queue[currentIndex] : null;
 
-    private enum Page { Lists, Artists, Albums, Catalog, Picks, Home, Library, Favorites, Queue, Collection, Review }
+    private enum Page { Lists, Artists, Albums, Catalog, Picks, Home, Library, Favorites, Queue, Collection }
     private sealed record SavedLibrary(List<Song> Songs, List<string> Favorites);
 
     public MainWindow()
@@ -232,7 +232,6 @@ public partial class MainWindow : Window
 
     private void Navigate(Page next)
     {
-        if (next == Page.Review) showVerified = false;
         selectedList = null;
         route = next switch { Page.Catalog => new("home", "Каталог Shalala"), Page.Picks => new("mix", "Для вас"), _ => null };
         back.Clear();
@@ -261,8 +260,6 @@ public partial class MainWindow : Window
         CatalogRows.Children.Clear();
         var search = Search.Text.Trim();
         var navigationPage = page == Page.Collection ? collectionSource : page;
-        UpdateReviewBadge();
-        ReviewNav.Background = navigationPage == Page.Review && search.Length == 0 ? Brush("#241b20") : Brushes.Transparent;
         foreach (var (button, target) in new[] { (HomeNav, Page.Home), (CatalogNav, Page.Catalog), (PicksNav, Page.Picks), (LibraryNav, Page.Library), (FavoritesNav, Page.Favorites), (QueueNav, Page.Queue), (ListsNav, Page.Lists), (ArtistsNav, Page.Artists), (AlbumsNav, Page.Albums) })
             button.Background = navigationPage == target && search.Length == 0 ? Brush("#241b20") : Brushes.Transparent;
         Shortcuts.Children.Clear();
@@ -273,7 +270,6 @@ public partial class MainWindow : Window
         {
             Page.Favorites => "Избранное",
             Page.Library => "Моя фонотека",
-            Page.Review => "Требуют проверки",
             Page.Queue => "Очередь",
             Page.Artists => "Исполнители",
             Page.Albums => "Альбомы",
@@ -298,9 +294,6 @@ public partial class MainWindow : Window
 
         switch (page)
         {
-            case Page.Review:
-                RenderReviews();
-                break;
             case Page.Lists:
                 RenderLists(browsing.Token);
                 break;

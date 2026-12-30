@@ -5,49 +5,12 @@ using System.Text.Json;
 
 namespace Shalala;
 
-internal sealed record SoundStatus(string State, int? Score, string? Artist, string? Title,
-    string? Shazam, string? AcoustArtist, string? AcoustTitle)
+internal sealed record SoundStatus(string State, bool Pending)
 {
-    internal bool Pending => State == "pending" || Shazam == "pending";
-
     internal static SoundStatus? FromTags(Dictionary<string, string>? tags)
     {
         if (tags == null || !tags.TryGetValue("soundStatus", out var state)) return null;
-        int? score = int.TryParse(tags.GetValueOrDefault("soundScore"), out var value) && value is >= 0 and <= 100
-            ? value : null;
-        return new(state, score, tags.GetValueOrDefault("soundArtist"), tags.GetValueOrDefault("soundTitle"),
-            tags.GetValueOrDefault("shazamStatus"), tags.GetValueOrDefault("acoustidArtist"), tags.GetValueOrDefault("acoustidTitle"));
-    }
-
-    internal string? Describe()
-    {
-        if (Shazam == "pending") return "Повторяем поиск в Shazam…";
-        var description = State switch
-        {
-            "pending" => "Ищем совпадение по звуку. Это может занять несколько минут.",
-            "local" => "Совпадение по звуку найдено в Shalala.",
-            "acoustid" => "Совпадение по звуку найдено в AcoustID.",
-            "shazam" => "Запись распознана в Shazam.",
-            "verified" => "Вы проверили данные этого трека.",
-            "unknown" when Shazam == "unavailable" => "В AcoustID совпадений нет. Shazam временно недоступен.",
-            "unknown" => "Совпадений по звуку не найдено.",
-            "review" => "Возможное совпадение по звуку требует проверки.",
-            "unavailable" => "Распознавание по звуку недоступно.",
-            "insufficient" => "Недостаточно аудиоданных для распознавания.",
-            "indexed" => "Звуковой отпечаток добавлен в поиск Shalala.",
-            _ => null
-        };
-        if (State == "review")
-        {
-            var candidate = string.Join(" — ", new[] { Artist, Title }.Where(part => !string.IsNullOrWhiteSpace(part)));
-            if (candidate.Length > 0) description += "\n" + (Shazam == "matched" ? "Shazam · " : "AcoustID · ") + candidate;
-            if (!string.IsNullOrEmpty(AcoustTitle) && (AcoustTitle != Title || AcoustArtist != Artist))
-                description += $"\nAcoustID · {AcoustArtist} — {AcoustTitle}";
-            if (Shazam == "unavailable") description += "\nShazam временно недоступен.";
-        }
-        if (State is "local" or "acoustid" or "review" && Score is int confidence)
-            description += $"\nОценка совпадения: {confidence}%";
-        return description;
+        return new(state, state == "pending" || tags.GetValueOrDefault("shazamStatus") == "pending");
     }
 }
 

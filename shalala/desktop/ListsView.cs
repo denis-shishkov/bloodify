@@ -53,7 +53,6 @@ public partial class MainWindow
     }
     private void ApplyRecognition()
     {
-        UpdateReviewBadge();
         var songs = CloudLibrary.Active.Songs.ToDictionary(s => s.Path);
         foreach (var list in new[] { library, queue, collection })
             for (int i = 0; i < list.Count; i++)
@@ -121,44 +120,13 @@ public partial class MainWindow
         finally { ConnectButton.IsEnabled = true; }
     }
 
-    private string? ListName(string? initial = null)
+    private async Task<bool> EditList(object command, Action<string>? showError = null)
     {
-        var panel = new StackPanel { Margin = new Thickness(24) };
-        var dialog = new Window
+        if (writingList || !CloudLibrary.Connected)
         {
-            Owner = this,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 400,
-            SizeToContent = SizeToContent.Height,
-            ResizeMode = ResizeMode.NoResize,
-            Title = "Shalala",
-            Content = panel,
-            Background = Brush("#21131a"),
-            Foreground = Brushes.White
-        };
-        panel.Children.Add(Heading(initial == null ? "Новый плейлист" : "Переименовать"));
-        var name = new TextBox { Text = initial ?? "", MaxLength = 100, Padding = new Thickness(10), Margin = new Thickness(0, 6, 0, 14), FontSize = 16 };
-        panel.Children.Add(name);
-        var save = new Button
-        {
-            Content = initial == null ? "Создать" : "Сохранить",
-            Padding = new Thickness(10),
-            IsDefault = true,
-            Background = Brush("#cd1d43"),
-            Foreground = Brushes.White,
-            BorderThickness = new Thickness(0),
-            IsEnabled = initial != null
-        };
-        save.Click += (_, _) => dialog.DialogResult = true;
-        name.TextChanged += (_, _) => save.IsEnabled = !string.IsNullOrWhiteSpace(name.Text);
-        panel.Children.Add(save);
-        dialog.Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
-        return dialog.ShowDialog() == true ? name.Text.Trim() : null;
-    }
-
-    private async Task<bool> EditList(object command)
-    {
-        if (writingList || !CloudLibrary.Connected) return false;
+            showError?.Invoke(writingList ? "Подождите, пока сохранятся предыдущие изменения." : "Войдите в профиль Shalala.");
+            return false;
+        }
         var cloud = CloudLibrary.Active;
         writingList = true;
         try
@@ -169,19 +137,18 @@ public partial class MainWindow
             UpdatePlayback(); SetStatus("Сохранено в Shalala");
             if (route != null || Search.Text.Length > 0) restoreOffset = MainScroll.VerticalOffset; Render(); return true;
         }
-        catch (SessionExpiredException) { Expire(cloud); }
-        catch (ProfileException e) { SetStatus(e.Message); }
-        catch (Exception) { SetStatus("Изменения не подтверждены. Обновите профиль."); }
+        catch (SessionExpiredException) { Expire(cloud); showError?.Invoke("Сеанс истёк. Войдите снова."); }
+        catch (ProfileException e) { (showError ?? SetStatus)(e.Message); }
+        catch (Exception) { (showError ?? SetStatus)("Изменения не подтверждены. Обновите профиль."); }
         finally { writingList = false; }
         return false;
     }
     private async Task CreateList(ItemKey? item = null)
     {
-        var name = ListName();
-        if (name == null) return;
         var known = CloudLibrary.Active.Lists.Playlists.Select(p => p.Id).ToHashSet();
-        if (!await EditList(new { op = "create", name })) return;
-        var list = CloudLibrary.Active.Lists.Playlists.FirstOrDefault(l => !known.Contains(l.Id) && l.Name == name);
+        var editor = new PlaylistEditor(this, null, EditList);
+        if (editor.ShowDialog() != true) return;
+        var list = CloudLibrary.Active.Lists.Playlists.FirstOrDefault(l => !known.Contains(l.Id) && l.Name == editor.PlaylistName);
         if (list == null) return;
         if (item != null) await EditList(new { op = "add", id = list.Id, item.Track, item.Audio });
         else { selectedList = list.Id; Render(); MainScroll.ScrollToTop(); }
@@ -262,8 +229,10 @@ public partial class MainWindow
                 if (lists.Length == 0) Note("Создайте первый плейлист. Кнопка ＋ рядом с треком добавит его в список.");
                 foreach (var p in lists)
                 {
-                    var card = Chip("♫     " + p.Name + "     ·     " + p.Items.Length, () => { selectedList = p.Id; Render(); MainScroll.ScrollToTop(); });
-                    card.HorizontalContentAlignment = HorizontalAlignment.Left; card.Height = 52;
+                    var card = Chip(p.Name, () => { selectedList = p.Id; Render(); MainScroll.ScrollToTop(); });
+                    card.Content = PlaylistSummary(p, compact: true);
+                    card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                    card.ToolTip = p.Name;
                     CatalogRows.Children.Add(card);
                 }
                 return;
@@ -272,12 +241,17 @@ public partial class MainWindow
             PageTitle.Text = list.Name;
             actions.Children.Add(Chip("‹  Все плейлисты", () => { selectedList = null; Render(); }));
             actions.Children.Add(Chip("＋ Добавить треки", () => ChoosePlaylistTracks(cloud, list), true));
-            actions.Children.Add(Chip("Переименовать", () => { var name = ListName(list.Name); if (name != null) _ = EditList(new { op = "rename", id, name }); }));
+            actions.Children.Add(Chip("Редактировать", () => new PlaylistEditor(this, list, EditList).ShowDialog()));
             actions.Children.Add(Chip("Удалить", () =>
             {
                 if (MessageBox.Show(this, "Удалить плейлист «" + list.Name + "»? Записи останутся в фонотеке.", "Shalala", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
                     _ = EditList(new { op = "delete", id });
             }));
+            CatalogRows.Children.Add(new Border
+            {
+                Background = Brush("#21171b"), CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14), Margin = new Thickness(0, 7, 0, 13), Child = PlaylistSummary(list, compact: false)
+            });
             if (list.Items.Length == 0) { Note("В плейлисте пока нет треков."); return; }
             var sources = await cloud.ResolveAsync(list.Items.Where(i => i.Track.HasValue).Select(i => new Entry(i.Track!.Value, i.Name, Artists: [new(0, i.Artist)])).ToArray(), token);
             token.ThrowIfCancellationRequested();
