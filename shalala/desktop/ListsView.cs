@@ -53,6 +53,7 @@ public partial class MainWindow
     }
     private void ApplyRecognition()
     {
+        UpdateReviewBadge();
         var songs = CloudLibrary.Active.Songs.ToDictionary(s => s.Path);
         foreach (var list in new[] { library, queue, collection })
             for (int i = 0; i < list.Count; i++)

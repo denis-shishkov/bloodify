@@ -25,7 +25,8 @@ internal static class LocalTags
         var parts = label.Split([" - ", " — ", " – "], 2, StringSplitOptions.TrimEntries);
         if (parts.Length == 1 && label.Count(c => c == '-') == 1 && Regex.IsMatch(name, @"(kissvk\.com|skysound\.cc)", RegexOptions.IgnoreCase))
             parts = label.Split('-', 2, StringSplitOptions.TrimEntries);
-        if (parts.Length == 2 && parts.All(p => p.Length > 0) && !int.TryParse(parts[0], out _))
+        if (tags.GetValueOrDefault("soundStatus") != "verified" &&
+            parts.Length == 2 && parts.All(p => p.Length > 0) && !int.TryParse(parts[0], out _))
         {
             if (artist.Length == 0 && (title.Length == 0 || Clean(title) == label || title == parts[1]))
                 artist = parts[0];

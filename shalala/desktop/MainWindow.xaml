@@ -99,6 +99,14 @@
           <TextBlock Text="Моя музыка" Foreground="{StaticResource Muted}" Margin="12,0,0,6" FontSize="12" />
           <Button x:Name="FavoritesNav" Style="{StaticResource Nav}" Tag="Favorites" Click="OnNavigate" Content="♡     Избранное" />
           <Button x:Name="LibraryNav" Style="{StaticResource Nav}" Tag="Library" Click="OnNavigate" Content="▤     Моя фонотека" />
+          <Button x:Name="ReviewNav" Style="{StaticResource Nav}" Tag="Review" Click="OnNavigate" HorizontalContentAlignment="Stretch">
+            <DockPanel>
+              <Border DockPanel.Dock="Right" x:Name="ReviewBadge" CornerRadius="10" Background="#a52343" Padding="6,1" Visibility="Collapsed">
+                <TextBlock x:Name="ReviewCount" FontSize="12" FontWeight="SemiBold"/>
+              </Border>
+              <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="✓    Требуют проверки"/>
+            </DockPanel>
+          </Button>
           <Button x:Name="ListsNav" Style="{StaticResource Nav}" Tag="Lists" Click="OnNavigate" Content="♫     Плейлисты" />
           <Button x:Name="ArtistsNav" Style="{StaticResource Nav}" Tag="Artists" Click="OnNavigate" Content="♬     Исполнители" />
           <Button x:Name="AlbumsNav" Style="{StaticResource Nav}" Tag="Albums" Click="OnNavigate" Content="◉     Альбомы" />

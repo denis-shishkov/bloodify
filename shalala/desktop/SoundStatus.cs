@@ -28,6 +28,7 @@ internal sealed record SoundStatus(string State, int? Score, string? Artist, str
             "local" => "Совпадение по звуку найдено в Shalala.",
             "acoustid" => "Совпадение по звуку найдено в AcoustID.",
             "shazam" => "Запись распознана в Shazam.",
+            "verified" => "Вы проверили данные этого трека.",
             "unknown" when Shazam == "unavailable" => "В AcoustID совпадений нет. Shazam временно недоступен.",
             "unknown" => "Совпадений по звуку не найдено.",
             "review" => "Возможное совпадение по звуку требует проверки.",

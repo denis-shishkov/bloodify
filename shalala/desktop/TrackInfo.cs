@@ -228,6 +228,12 @@ public partial class MainWindow
             b.Style = (Style)FindResource(typeof(Button));
             return b;
         }
+        if (cloud.GetSoundStatus(song.Path) is { State: "review" or "verified", Pending: false })
+        {
+            var edit = ActionButton("Сравнить и исправить", () => { window.Close(); OpenReview(song); }, true);
+            edit.HorizontalAlignment = HorizontalAlignment.Left;
+            body.Children.Add(edit);
+        }
         window.Loaded += async (_, _) =>
         {
             try
