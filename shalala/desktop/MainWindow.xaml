@@ -40,7 +40,7 @@
     </Style>
     <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="HorizontalContentAlignment" Value="Left" />
-      <Setter Property="Height" Value="42" />
+      <Setter Property="Height" Value="38" />
       <Setter Property="Margin" Value="0,1" />
     </Style>
     <Style x:Key="Icon" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -99,9 +99,10 @@
           <TextBlock Text="Моя музыка" Foreground="{StaticResource Muted}" Margin="12,0,0,6" FontSize="12" />
           <Button x:Name="FavoritesNav" Style="{StaticResource Nav}" Tag="Favorites" Click="OnNavigate" Content="♡     Избранное" />
           <Button x:Name="LibraryNav" Style="{StaticResource Nav}" Tag="Library" Click="OnNavigate" Content="▤     Моя фонотека" />
+          <Button x:Name="ListsNav" Style="{StaticResource Nav}" Tag="Lists" Click="OnNavigate" Content="♫     Плейлисты" />
           <Button x:Name="QueueNav" Style="{StaticResource Nav}" Tag="Queue" Click="OnNavigate" Content="☷     Очередь" />
           <Border Height="1" Background="#2b2025" Margin="0,14,0,8" />
-          <Button x:Name="ConnectButton" Style="{StaticResource Nav}" Click="OnConnect" Content="⦿     Подключить Shalala" />
+          <Button x:Name="ConnectButton" Style="{StaticResource Nav}" Click="OnConnect" Content="⦿     Войти в Shalala" />
           <TextBlock x:Name="StatusText" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="12,5,12,12" />
           <TextBlock x:Name="SidebarHeading" Text="Альбомы" Foreground="{StaticResource Muted}" Margin="12,5,0,7" FontSize="12" />
         </StackPanel>

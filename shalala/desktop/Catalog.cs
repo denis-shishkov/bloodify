@@ -43,21 +43,14 @@ public sealed partial class CloudLibrary
     {
         var state = await client.GetFromJsonAsync<Account>("listener/picks", token);
         token.ThrowIfCancellationRequested();
-        Listener = state?.User ?? throw new InvalidOperationException("Подключите профиль заново.");
+        Listener = state?.User ?? throw new SessionExpiredException();
         csrf = state.Csrf;
     }
 
     internal async Task FavoriteAsync(string kind, long id, bool liked)
     {
         if (csrf == null) await LoadProfile(CancellationToken.None);
-        using var request = new HttpRequestMessage(HttpMethod.Post, "listener/favorite");
-        request.Headers.Add("Origin", Origin);
-        request.Headers.Add("X-CSRFToken", csrf);
-        request.Content = JsonContent.Create(new { kind, catalog_id = id, liked });
-        // The gateway requires a known request size.
-        await request.Content.LoadIntoBufferAsync();
-        using var response = await client.SendAsync(request);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Не удалось обновить избранное профиля.");
+        await PostAsync<Account>("favorite", new { kind, catalog_id = id, liked });
         await LoadProfile(CancellationToken.None);
     }
 

@@ -80,7 +80,7 @@ public partial class MainWindow
     private async void ToggleProfileFavorite(string kind, long id)
     {
         if (savingPreference) return;
-        if (!CloudLibrary.Connected) { SetStatus("Сначала подключите профиль Shalala."); return; }
+        if (!EnsureProfile()) return;
         var cloud = CloudLibrary.Active;
         var liked = cloud.Listener?.Favorites.Any(x => x.Kind == kind && x.Id == id) == true;
         savingPreference = true;
@@ -92,6 +92,7 @@ public partial class MainWindow
             UpdatePlayback();
             Render();
         }
+        catch (SessionExpiredException) { Expire(cloud); }
         catch (Exception) { SetStatus("Не удалось обновить избранное. Проверьте подключение профиля."); }
         finally { savingPreference = false; }
     }
@@ -193,6 +194,7 @@ public partial class MainWindow
                 Note("В общем каталоге совпадений нет.");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (SessionExpiredException) when (!token.IsCancellationRequested) { Expire(cloud); }
         catch (Exception) when (!token.IsCancellationRequested)
         {
             Note("Не удалось загрузить данные. Проверьте подключение к Shalala.");
@@ -289,6 +291,8 @@ public partial class MainWindow
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4), Background = Brush("#12ffb7c9") };
             var heart = Heart("track", t.Id, t.Name); DockPanel.SetDock(heart, Dock.Right); row.Children.Add(heart);
+            var plus = AddButton(new(t.Id, null));
+            DockPanel.SetDock(plus, Dock.Right); row.Children.Add(plus);
             var has = playable.TryGetValue(t.Id, out var song);
             var action = new Button { Content = has ? "▶" : "Нет аудио", IsEnabled = has, Width = 90, ToolTip = has ? "Слушать " + t.Name : "Запись недоступна", FontSize = has ? 18 : 12 };
             if (song != null) action.Click += (_, _) => PlaySet(songs, songs.FindIndex(s => s.Path == song.Path));

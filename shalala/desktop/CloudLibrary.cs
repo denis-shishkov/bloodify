@@ -1,108 +1,177 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Windows;
-using System.Windows.Controls;
 
 namespace Shalala;
+
+internal sealed record SavedItem(long? Track, Guid? Audio, string Name, string Artist);
+internal sealed record Playlist(Guid Id, string Name, SavedItem[] Items);
+internal sealed record Lists(Playlist[] Playlists, Guid[] LikedAudio);
+internal sealed class SessionExpiredException() : Exception("Сеанс завершён. Войдите снова.");
+internal sealed class ProfileException(string message) : Exception(message);
 
 public sealed partial class CloudLibrary
 {
     const string Origin = "https://preview.shalala.ru";
-    readonly HttpClient client = new(new HttpClientHandler { AllowAutoRedirect = false })
-    { BaseAddress = new Uri(Origin + "/api/v1/"), MaxResponseContentBufferSize = 64 * 1024 * 1024, Timeout = TimeSpan.FromMinutes(3) };
+    const string SessionName = "shalala_listener";
+    static readonly Uri ListenerUri = new(Origin + "/api/v1/listener/");
+    static readonly string SessionFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shalala", "session.bin");
+    static readonly byte[] Purpose = Encoding.UTF8.GetBytes(Origin);
+    readonly CookieContainer cookies = new();
+    readonly HttpClient client;
     readonly Dictionary<string, string> paths = new();
-
     static CloudLibrary? current;
+    internal Lists Lists { get; private set; } = new([], []);
+    internal string Email { get; private set; } = "";
+    internal string DisplayName { get; private set; } = "";
+    internal List<Song> Songs { get; } = [];
+    internal static bool Remembered => File.Exists(SessionFile);
 
-    static readonly string AccessFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ShalalaPreview", "access.txt");
-    internal static bool Configured => File.Exists(AccessFile);
-    static string[]? Credentials(Window owner)
+    public CloudLibrary()
     {
-        var file = AccessFile;
-        if (File.Exists(file))
-        {
-            var values = File.ReadLines(file).Where(s => s.Contains(':') && !s.Contains("https://"))
-                .Select(s => s.Split(':', 2)[1].Trim()).ToArray();
-            if (values.Length == 4) return values;
-        }
-        var panel = new StackPanel { Margin = new Thickness(22) };
-        var dialog = new Window
-        {
-            Title = "Войти в Shalala · preview",
-            Owner = owner,
-            Width = 390,
-            SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = panel,
-            ResizeMode = ResizeMode.NoResize
-        };
-        var login = new TextBox { Text = "preview" };
-        var gate = new PasswordBox();
-        var email = new TextBox();
-        var password = new PasswordBox();
-        void Add(string label, Control field)
-        {
-            panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 8, 0, 4) });
-            field.Padding = new Thickness(6); panel.Children.Add(field);
-        }
-        Add("Логин сайта (если требуется)", login); Add("Пароль сайта (если требуется)", gate); Add("Почта профиля", email); Add("Пароль профиля", password);
-        var ok = new Button { Content = "Подключить", Padding = new Thickness(8), Margin = new Thickness(0, 18, 0, 0), IsDefault = true };
-        ok.Click += (_, _) => dialog.DialogResult = true;
-        panel.Children.Add(ok);
-        return dialog.ShowDialog() == true ? [login.Text.Trim(), gate.Password, email.Text.Trim(), password.Password] : null;
+        client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = cookies })
+        { BaseAddress = new Uri(Origin + "/api/v1/"), MaxResponseContentBufferSize = 64 * 1024 * 1024, Timeout = TimeSpan.FromMinutes(3) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("ShalalaDesktop/2.0");
+    }
+    internal static string AudioPath(Guid id) => Origin + "/api/v1/listener/listen?id=" + id;
+    internal static void Forget() { File.Delete(SessionFile); }
+    void Store()
+    {
+        var value = cookies.GetCookies(ListenerUri)[SessionName]?.Value ?? throw new SessionExpiredException();
+        var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(value), Purpose, DataProtectionScope.CurrentUser);
+        Directory.CreateDirectory(Path.GetDirectoryName(SessionFile)!);
+        string temp = SessionFile + "." + Guid.NewGuid().ToString("N");
+        try { File.WriteAllBytes(temp, encrypted); File.Move(temp, SessionFile, true); }
+        finally { File.Delete(temp); }
     }
 
-    public async Task<IReadOnlyList<Song>> ConnectAsync(Window owner)
+    internal async Task RestoreAsync()
     {
-        var credentials = Credentials(owner);
-        if (credentials == null) { Stop(); return []; }
         try
         {
-            if (credentials[1].Length > 0) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic",
-                Convert.ToBase64String(Encoding.UTF8.GetBytes(credentials[0] + ":" + credentials[1])));
+            var bytes = ProtectedData.Unprotect(File.ReadAllBytes(SessionFile), Purpose, DataProtectionScope.CurrentUser);
+            cookies.Add(ListenerUri, new Cookie(SessionName, Encoding.UTF8.GetString(bytes), ListenerUri.AbsolutePath) { Secure = true, HttpOnly = true });
             var state = await client.GetFromJsonAsync<JsonElement>("listener/state");
-            using var request = new HttpRequestMessage(HttpMethod.Post, "listener/login");
-            request.Headers.Add("Origin", Origin);
-            request.Headers.Add("X-CSRFToken", state.GetProperty("csrf").GetString());
-            var json = JsonSerializer.Serialize(new { email = credentials[2], password = credentials[3] });
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-            using var response = await client.SendAsync(request);
-            response.EnsureSuccessStatusCode();
-            var data = await client.GetFromJsonAsync<JsonElement>("listener/music");
-            if (!data.GetProperty("signedIn").GetBoolean()) throw new InvalidOperationException("Сеанс профиля не создан.");
-            var songs = new List<Song>();
-
-
-            foreach (var item in data.GetProperty("items").EnumerateArray())
-            {
-                var id = item.GetProperty("id").GetGuid();
-                var catalog = item.GetProperty("source").GetString() == "catalog";
-                var target = catalog ? "audio/" + item.GetProperty("track").GetInt64() : "listener/listen?id=" + id;
-                var parts = (item.GetProperty("name").GetString() ?? "Трек").Split(" — ", 2);
-                var key = Origin + "/api/v1/listener/listen?id=" + id;
-                paths[key] = target;
-                songs.Add(new Song(parts[^1], parts.Length == 2 ? parts[0] : "Shalala", key));
-                if (item.GetProperty("track") is { ValueKind: JsonValueKind.Number } track)
-                    personal.TryAdd(track.GetInt64(), songs[^1]);
-            }
-
-            // Account metadata is independent of audio access.
-            try { await LoadProfile(CancellationToken.None); }
-            catch (HttpRequestException) { }
-            current?.Stop(); current = this;
-
-            return songs;
+            await AcceptAsync(state);
         }
-        catch { Stop(); throw; }
+        catch (Exception e) when (e is CryptographicException or CookieException or SessionExpiredException)
+        {
+            Forget(); throw new SessionExpiredException();
+        }
     }
 
-    void Stop() => client.Dispose();
+    async Task AcceptAsync(JsonElement state)
+    {
+        var user = state.GetProperty("user");
+        if (user.ValueKind != JsonValueKind.Object) throw new SessionExpiredException();
+        csrf = state.GetProperty("csrf").GetString();
+        Email = user.GetProperty("email").GetString() ?? "";
+        var name = user.GetProperty("name").GetString();
+        DisplayName = string.IsNullOrWhiteSpace(name) ? Email : name;
+        await RefreshAsync();
+    }
 
-    // Only URLs obtained from the active profile can use its HTTPS session.
+    internal async Task<bool> AuthenticateAsync(string action, object fields, bool remember)
+    {
+        if (csrf == null) csrf = (await client.GetFromJsonAsync<JsonElement>("listener/state")).GetProperty("csrf").GetString();
+        var state = await PostAsync<JsonElement>(action, fields);
+        csrf = state.GetProperty("csrf").GetString();
+        if (state.GetProperty("user").ValueKind != JsonValueKind.Object) return false;
+        try
+        {
+            await AcceptAsync(state);
+            if (remember) Store(); else Forget();
+            return true;
+        }
+        catch
+        {
+            try { await PostAsync<JsonElement>("logout", new { }); } catch (HttpRequestException) { }
+            throw;
+        }
+    }
+
+    internal async Task<T> PostAsync<T>(string action, object values)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "listener/" + action);
+        request.Headers.Add("Origin", Origin);
+        request.Headers.Add("X-CSRFToken", csrf);
+        request.Content = JsonContent.Create(values);
+        await request.Content.LoadIntoBufferAsync();
+        using var response = await client.SendAsync(request);
+        if (response.StatusCode == HttpStatusCode.Unauthorized && action != "login") throw new SessionExpiredException();
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await response.Content.ReadFromJsonAsync<JsonElement>();
+            throw new ProfileException(error.TryGetProperty("error", out var msg) ? msg.GetString() ?? "Ошибка профиля" : "Проверьте данные профиля.");
+        }
+        return await response.Content.ReadFromJsonAsync<T>() ?? throw new InvalidDataException();
+    }
+
+    internal async Task RefreshAsync()
+    {
+        var data = await client.GetFromJsonAsync<JsonElement>("listener/music");
+        if (!data.GetProperty("signedIn").GetBoolean()) throw new SessionExpiredException();
+        await LoadProfile(CancellationToken.None);
+        await ReadListsAsync();
+        Songs.Clear(); personal.Clear();
+        foreach (var item in data.GetProperty("items").EnumerateArray())
+        {
+            var id = item.GetProperty("id").GetGuid();
+            var catalog = item.GetProperty("source").GetString() == "catalog";
+            var target = catalog ? "audio/" + item.GetProperty("track").GetInt64() : "listener/listen?id=" + id;
+            var parts = (item.GetProperty("name").GetString() ?? "Трек").Split(" — ", 2);
+            var key = AudioPath(id);
+            paths[key] = target;
+            Songs.Add(new Song(parts[^1], parts.Length == 2 ? parts[0] : "Shalala", key));
+            if (item.GetProperty("track") is { ValueKind: JsonValueKind.Number } track)
+                personal.TryAdd(track.GetInt64(), Songs[^1]);
+        }
+    }
+
+    internal async Task<Guid> UploadAsync(string file)
+    {
+        await using var stream = File.OpenRead(file);
+        if (stream.Length is <= 0 or > 67108864) throw new ProfileException("Выберите непустой аудиофайл до 64 МБ.");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "listener/upload");
+        request.Headers.Add("Origin", Origin);
+        request.Headers.Add("X-CSRFToken", csrf);
+        request.Headers.Add("X-Audio-Name", Uri.EscapeDataString(Path.GetFileNameWithoutExtension(file)));
+        request.Content = new StreamContent(stream);
+        request.Content.Headers.ContentLength = stream.Length;
+        request.Content.Headers.ContentType = new("application/octet-stream");
+        using var response = await client.SendAsync(request);
+        if (response.StatusCode == HttpStatusCode.Unauthorized) throw new SessionExpiredException();
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        if (!response.IsSuccessStatusCode) throw new ProfileException(result.GetProperty("error").GetString() ?? "Ошибка загрузки");
+        await RefreshAsync();
+        return result.GetProperty("id").GetGuid();
+    }
+
+    internal async Task ReadListsAsync()
+    {
+        using var res = await client.GetAsync("listener/playlists");
+        if (res.StatusCode == HttpStatusCode.Unauthorized) throw new SessionExpiredException();
+        res.EnsureSuccessStatusCode();
+        Lists = await res.Content.ReadFromJsonAsync<Lists>() ?? throw new InvalidDataException();
+    }
+    internal async Task ChangeAsync(object values) => Lists = await PostAsync<Lists>("playlist", values);
+    internal void Use() { current?.Stop(); current = this; }
+    internal void Stop() => client.Dispose();
+    internal static async Task LogoutAsync()
+    {
+        var session = current;
+        current = null;
+        try
+        {
+            Forget();
+            if (session != null) await session.PostAsync<JsonElement>("logout", new { });
+        }
+        finally { session?.Stop(); }
+    }
     internal static async Task<Stream> OpenAsync(Uri uri, CancellationToken token)
     {
         var session = Active;

@@ -40,7 +40,7 @@ public partial class MainWindow : Window
     private double lastVolume = .75;
     private Song? Current => currentIndex >= 0 && currentIndex < queue.Count ? queue[currentIndex] : null;
 
-    private enum Page { Catalog, Picks, Home, Library, Favorites, Queue, Collection }
+    private enum Page { Lists, Catalog, Picks, Home, Library, Favorites, Queue, Collection }
     private sealed record SavedLibrary(List<Song> Songs, List<string> Favorites);
 
     public MainWindow()
@@ -79,14 +79,11 @@ public partial class MainWindow : Window
         UpdatePlayback();
         timer.Start();
         var paths = Environment.GetCommandLineArgs().Skip(1).ToArray();
-        if (paths is ["--catalog"])
-        {
-            Navigate(Page.Catalog);
-            if (CloudLibrary.Configured) OnConnect(this, new RoutedEventArgs());
-        }
-        else if (paths is ["--preview"]) OnConnect(this, new RoutedEventArgs());
-        else if (paths.Length > 0) await AddPathsAsync(paths);
-        else if (CloudLibrary.Configured) OnConnect(this, new RoutedEventArgs());
+        if (paths is ["--catalog"]) Navigate(Page.Catalog);
+        if (CloudLibrary.Remembered) await RestoreProfile();
+        if (paths is ["--preview"] && !CloudLibrary.Connected) OnConnect(this, new RoutedEventArgs());
+        else if (paths is ["--preview"]) Navigate(Page.Library);
+        else if (paths.Length > 0 && paths is not ["--catalog"]) await AddPathsAsync(paths);
     }
 
     private void RestoreLibrary()
@@ -97,7 +94,7 @@ public partial class MainWindow : Window
             var saved = JsonSerializer.Deserialize<SavedLibrary>(File.ReadAllText(StatePath));
             if (saved is null) return;
             library.AddRange(saved.Songs.Where(song => File.Exists(song.Path)));
-            favorites.UnionWith(saved.Favorites);
+            favorites.UnionWith(saved.Favorites.Where(path => !IsStream(path)));
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -215,39 +212,6 @@ public partial class MainWindow : Window
         library.AddRange(songs.Where(song => known.Add(song.Path)));
     }
 
-    private async void OnConnect(object sender, RoutedEventArgs e)
-    {
-        if (!ConnectButton.IsEnabled) return;
-        ConnectButton.IsEnabled = false;
-        SetStatus("Подключение…");
-        try
-        {
-            var session = new CloudLibrary();
-            var songs = await session.ConnectAsync(this);
-            if (CloudLibrary.Active == session)
-            {
-
-                library.RemoveAll(song => IsStream(song.Path));
-                AddToLibrary(songs);
-
-                SetStatus("");
-                UpdatePlayback();
-                ConnectButton.Content = "⦿     Обновить профиль";
-                if (sender == this && !Environment.GetCommandLineArgs().Contains("--preview")) Render();
-                else Navigate(page == Page.Picks ? Page.Picks : Page.Library);
-            }
-            else SetStatus("Вход отменён.");
-        }
-        catch (Exception)
-        {
-            SetStatus("Не удалось подключить профиль. Проверьте вход и соединение.");
-        }
-        finally
-        {
-            ConnectButton.IsEnabled = true;
-        }
-    }
-
     private static bool IsStream(string path) =>
         Uri.TryCreate(path, UriKind.Absolute, out var uri) && (uri.Scheme == "http" || uri.Scheme == "https");
 
@@ -258,6 +222,7 @@ public partial class MainWindow : Window
 
     private void Navigate(Page next)
     {
+        selectedList = null;
         route = next switch { Page.Catalog => new("home", "Каталог Shalala"), Page.Picks => new("mix", "Для вас"), _ => null };
         back.Clear();
         page = next;
@@ -284,7 +249,7 @@ public partial class MainWindow : Window
         browsing = new CancellationTokenSource();
         CatalogRows.Children.Clear();
         var search = Search.Text.Trim();
-        foreach (var (button, target) in new[] { (HomeNav, Page.Home), (CatalogNav, Page.Catalog), (PicksNav, Page.Picks), (LibraryNav, Page.Library), (FavoritesNav, Page.Favorites), (QueueNav, Page.Queue) })
+        foreach (var (button, target) in new[] { (HomeNav, Page.Home), (CatalogNav, Page.Catalog), (PicksNav, Page.Picks), (LibraryNav, Page.Library), (FavoritesNav, Page.Favorites), (QueueNav, Page.Queue), (ListsNav, Page.Lists) })
             button.Background = page == target && search.Length == 0 ? Brush("#241b20") : Brushes.Transparent;
         Shortcuts.Children.Clear();
         AlbumCards.Children.Clear();
@@ -324,6 +289,9 @@ public partial class MainWindow : Window
 
         switch (page)
         {
+            case Page.Lists:
+                RenderLists(browsing.Token);
+                break;
             case Page.Catalog:
             case Page.Picks:
                 if (route != null) { PageTitle.Text = route.Title; _ = BrowseAsync(route, browsing.Token); }
@@ -335,7 +303,7 @@ public partial class MainWindow : Window
                 RenderTracks(library.ToList(), "Откройте аудиофайлы или подключите Shalala.");
                 break;
             case Page.Favorites:
-                RenderTracks(library.Where(song => favorites.Contains(song.Path)).ToList(), "Локальное избранное пока пусто.");
+                RenderTracks(library.Where(IsLiked).ToList(), CloudLibrary.Connected ? "" : "Местное избранное пока пусто.");
                 if (CloudLibrary.Connected) _ = BrowseAsync(new("favorites", "Избранное профиля"), browsing.Token);
                 break;
             case Page.Queue:
@@ -472,7 +440,7 @@ public partial class MainWindow : Window
     {
         if (songs.Count == 0)
         {
-            TrackRows.Children.Add(Label(empty, 15, (Brush)FindResource("Muted")));
+            if (empty.Length > 0) TrackRows.Children.Add(Label(empty, 15, (Brush)FindResource("Muted")));
             return;
         }
 
@@ -484,6 +452,9 @@ public partial class MainWindow : Window
             var row = new Grid { Margin = new Thickness(0, 0, 0, 3) };
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+            var plus = IsStream(song.Path) ? AddButton(SongKey(song)) : UploadButton(song);
+            Grid.SetColumn(plus, 2); row.Children.Add(plus);
             var play = new Button
             {
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -511,8 +482,8 @@ public partial class MainWindow : Window
             var favorite = new Button
             {
                 Style = (Style)FindResource("Icon"),
-                Content = favorites.Contains(song.Path) ? "\uEB52" : "\uEB51",
-                ToolTip = "Избранное"
+                Content = IsLiked(song) ? "\uEB52" : "\uEB51",
+                ToolTip = IsStream(song.Path) ? "Избранное профиля" : "Избранное на этом компьютере"
             };
             favorite.Click += (_, _) => ToggleFavorite(song);
             Grid.SetColumn(favorite, 1);
@@ -637,6 +608,11 @@ public partial class MainWindow : Window
             ToggleProfileFavorite("track", id);
             return;
         }
+        if (IsStream(song.Path))
+        {
+            if (SongKey(song).Audio is Guid audio) _ = EditList(new { op = "like", audio, liked = !IsLiked(song) });
+            return;
+        }
         if (!favorites.Add(song.Path)) favorites.Remove(song.Path);
         SaveLibrary();
         UpdatePlayback();
@@ -703,8 +679,7 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
         FavoriteButton.IsEnabled = Current is not null;
-        FavoriteButton.Content = Current is { } active && (favorites.Contains(active.Path) ||
-            CloudLibrary.Active.Listener?.Favorites.Any(f => f.Kind == "track" && active.Path == CloudLibrary.CatalogPath(f.Id)) == true) ? "\uEB52" : "\uEB51";
+        FavoriteButton.Content = Current is { } active && IsLiked(active) ? "\uEB52" : "\uEB51";
         UpdatePosition();
     }
 
