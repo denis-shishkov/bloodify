@@ -26,9 +26,12 @@ internal sealed class AccountWindow : Window
         Content = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         ticket.TextChanged += (_, _) =>
         {
-            if (action == "reset" && !pending &&
-                ticket.Text.Trim().StartsWith("https://preview.shalala.ru/music/account/activate#", StringComparison.Ordinal))
+            if (pending) return;
+            var link = ticket.Text.Trim();
+            if (action == "reset" && link.StartsWith("https://preview.shalala.ru/music/account/activate#", StringComparison.Ordinal))
                 ShowForm("activate");
+            else if (action == "activate" && link.StartsWith("https://preview.shalala.ru/music/account/reset#", StringComparison.Ordinal))
+                ShowForm("reset");
         };
         Closing += (_, e) => e.Cancel = pending;
         Closed += (_, _) => { password.Clear(); repeat.Clear(); ticket.Clear(); if (DialogResult != true) cloud.Stop(); };
@@ -65,12 +68,13 @@ internal sealed class AccountWindow : Window
     {
         form.Children.Clear(); action = mode;
         password.Clear(); repeat.Clear();
-        if (mode != "activate") ticket.Clear();
+        if (mode is not ("activate" or "reset")) ticket.Clear();
         message.Text = "";
         Text(mode switch { "login" => "Войти в Shalala", "register" => "Регистрация", "recover" => "Восстановить пароль", "activate" => "Завершить регистрацию", _ => "Новый пароль" }, 26);
-        if (mode == "login") Text("Впервые в новой Shalala? Создайте профиль по электронной почте. Пароли со старого сайта не перенесены.");
+        if (mode == "login") Text("Уже были на старом сайте? Подтвердите почту один раз и задайте новый пароль.");
         if (mode is "activate" or "reset") Input("Ссылка или код из письма", ticket);
-        else Input("Электронная почта", email);
+        else Input(mode == "register" ? "Электронная почта" : "Почта или логин", email);
+        if (mode == "recover") Text("Укажите почту старого профиля или уникальный логин. По письму вы сможете задать новый пароль.", 13);
         if (mode == "activate") Input("Ваше имя", name);
         if (mode is "login" or "activate" or "reset")
         {
@@ -83,12 +87,14 @@ internal sealed class AccountWindow : Window
         ActionButton(mode switch { "login" => "Войти", "register" or "recover" => "Запросить ссылку", "activate" => "Создать профиль", _ => "Сменить пароль" });
         if (mode == "login")
         {
+            ActionButton("Первый вход после переноса", "recover");
             ActionButton("Создать профиль", "register");
             ActionButton("Забыли пароль?", "recover");
         }
         else
         {
             if (mode is "register" or "recover") ActionButton("У меня есть ссылка", mode == "register" ? "activate" : "reset");
+            if (mode == "activate") ActionButton("У меня код переноса или сброса", "reset");
             if (mode == "reset") ActionButton("У меня код регистрации", "activate");
             ActionButton("Вернуться ко входу", "login");
         }

@@ -168,11 +168,11 @@ public partial class MainWindow
             SetStatus("Загрузка в профиль…");
             try
             {
-                var id = await cloud.UploadAsync(song.Path);
+                var item = SongKey(await cloud.ResolveFileAsync(song.Path));
                 if (cloud != CloudLibrary.Active) return;
                 ApplyProfile();
-                SetStatus("Запись в фонотеке профиля.");
-                ChooseList(new(null, id), ListsNav);
+                SetStatus(item.Track != null ? "Трек найден в каталоге." : "Запись в фонотеке профиля.");
+                ChooseList(item, ListsNav);
             }
             catch (SessionExpiredException) { Expire(cloud); }
             catch (ProfileException e) { SetStatus(e.Message); }
@@ -199,7 +199,7 @@ public partial class MainWindow
         menu.Items.Add(create);
         foreach (var list in CloudLibrary.Active.Lists.Playlists)
         {
-            var exists = list.Items.Any(i => i.Track == item.Track && i.Audio == item.Audio);
+            var exists = list.Items.Any(i => CloudLibrary.Active.SamePlaylistSource(i.Track, i.Audio, item.Track, item.Audio));
             var add = new MenuItem { Header = (exists ? "✓  " : "") + list.Name, IsEnabled = !exists };
             add.Click += async (_, _) => await EditList(new { op = "add", id = list.Id, item.Track, item.Audio });
             menu.Items.Add(add);
@@ -238,13 +238,14 @@ public partial class MainWindow
             var id = list.Id;
             PageTitle.Text = list.Name;
             actions.Children.Add(Chip("‹  Все плейлисты", () => { selectedList = null; Render(); }));
+            actions.Children.Add(Chip("＋ Добавить треки", () => ChoosePlaylistTracks(cloud, list), true));
             actions.Children.Add(Chip("Переименовать", () => { var name = ListName(list.Name); if (name != null) _ = EditList(new { op = "rename", id, name }); }));
             actions.Children.Add(Chip("Удалить", () =>
             {
                 if (MessageBox.Show(this, "Удалить плейлист «" + list.Name + "»? Записи останутся в фонотеке.", "Shalala", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
                     _ = EditList(new { op = "delete", id });
             }));
-            if (list.Items.Length == 0) { Note("Добавляйте треки из каталога или фонотеки кнопкой ＋."); return; }
+            if (list.Items.Length == 0) { Note("В плейлисте пока нет треков."); return; }
             var sources = await cloud.ResolveAsync(list.Items.Where(i => i.Track.HasValue).Select(i => new Entry(i.Track!.Value, i.Name, Artists: [new(0, i.Artist)])).ToArray(), token);
             token.ThrowIfCancellationRequested();
             var entries = list.Items.Select(i => i.Track is long track ? sources.GetValueOrDefault(track) :

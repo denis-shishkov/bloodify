@@ -39,6 +39,13 @@ public sealed partial class CloudLibrary
     private string? csrf;
     private readonly Dictionary<long, Song> personal = new();
 
+    internal bool SamePlaylistSource(long? firstTrack, Guid? firstAudio, long? secondTrack, Guid? secondAudio)
+    {
+        if (firstTrack == secondTrack && firstAudio == secondAudio) return true;
+        return (firstTrack ?? secondTrack) is long track && (firstAudio ?? secondAudio) is Guid audio &&
+            personal.TryGetValue(track, out var song) && song.Path == AudioPath(audio);
+    }
+
     internal async Task LoadProfile(CancellationToken token)
     {
         var state = await client.GetFromJsonAsync<Account>("listener/picks", token);

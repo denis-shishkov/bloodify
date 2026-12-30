@@ -38,7 +38,7 @@ public sealed partial class CloudLibrary
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ShalalaDesktop/2.0");
     }
     internal static string AudioPath(Guid id) => Origin + "/api/v1/listener/listen?id=" + id;
-    internal static void Forget() { File.Delete(SessionFile); }
+    internal static void Forget() { if (File.Exists(SessionFile)) File.Delete(SessionFile); }
     void Store()
     {
         var value = cookies.GetCookies(ListenerUri)[SessionName]?.Value ?? throw new SessionExpiredException();
@@ -133,6 +133,29 @@ public sealed partial class CloudLibrary
             if (item.GetProperty("track") is { ValueKind: JsonValueKind.Number } track)
                 personal.TryAdd(track.GetInt64(), Songs[^1]);
         }
+    }
+
+    internal async Task<Song> ResolveFileAsync(string file)
+    {
+        await using var stream = File.OpenRead(file);
+        if (stream.Length is <= 0 or > 67108864) throw new ProfileException("Выберите непустой аудиофайл до 64 МБ.");
+        var digest = Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
+        var match = await PostAsync<JsonElement>("match-audio", new { digest });
+        if (match.TryGetProperty("track", out var track))
+        {
+            var id = track.GetInt64();
+            var path = CatalogPath(id);
+            paths[path] = "audio/" + id;
+            return new Song(Path.GetFileNameWithoutExtension(file), "Shalala", path);
+        }
+        Guid audio;
+        if (match.TryGetProperty("audio", out var own))
+        {
+            audio = own.GetGuid();
+            if (!Songs.Any(s => s.Path == AudioPath(audio))) await RefreshAsync();
+        }
+        else audio = await UploadAsync(file);
+        return Songs.First(s => s.Path == AudioPath(audio));
     }
 
     internal async Task<Guid> UploadAsync(string file)
