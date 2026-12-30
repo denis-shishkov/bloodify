@@ -14,12 +14,19 @@ public sealed class AudioEngine
     private CancellationTokenSource? loading;
     private double volume = .75;
     private bool playing;
+    internal SpectrumAnalysis Spectrum { get; } = new();
+    internal bool IsPlaying => playing && output is not null;
     public Uri? Source { get; private set; }
     public Duration NaturalDuration => reader is null ? Duration.Automatic : new Duration(reader.TotalTime);
     public TimeSpan Position
     {
         get => reader?.CurrentTime ?? TimeSpan.Zero;
-        set { if (reader is not null) reader.CurrentTime = value; }
+        set
+        {
+            if (reader is null) return;
+            reader.CurrentTime = value;
+            Spectrum.Reset();
+        }
     }
     public double Volume
     {
@@ -50,7 +57,8 @@ public sealed class AudioEngine
                 new MediaFoundationReader(uri.LocalPath) : new StreamMediaFoundationReader(input), token);
             if (token.IsCancellationRequested) { decoded.Dispose(); return; }
             reader = decoded;
-            gain = new VolumeSampleProvider(reader.ToSampleProvider()) { Volume = (float)volume };
+            var samples = new SpectrumSampleProvider(reader.ToSampleProvider(), Spectrum);
+            gain = new VolumeSampleProvider(samples) { Volume = (float)volume };
             var device = output = new WaveOutEvent { DesiredLatency = 150 };
             device.PlaybackStopped += (_, e) =>
             {
@@ -77,5 +85,6 @@ public sealed class AudioEngine
         reader?.Dispose(); reader = null;
         buffer?.Dispose(); buffer = null;
         gain = null; Source = null;
+        Spectrum.Reset();
     }
 }

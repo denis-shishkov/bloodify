@@ -7,8 +7,12 @@ internal sealed class ArtTile(int index) : FrameworkElement
 {
     private static readonly (string Light, string Dark)[] Palettes =
     [
-        ("#fc435e", "#8d0329"), ("#9f70df", "#3a226a"), ("#ffac6f", "#be383b"),
-        ("#39adc0", "#153972"), ("#d8739c", "#622850"), ("#4bbd94", "#16493d")
+        ("#fc435e", "#8d0329"),
+        ("#9f70df", "#3a226a"),
+        ("#ffac6f", "#be383b"),
+        ("#39adc0", "#153972"),
+        ("#d8739c", "#622850"),
+        ("#4bbd94", "#16493d")
     ];
 
     internal static Brush Gradient(int index)

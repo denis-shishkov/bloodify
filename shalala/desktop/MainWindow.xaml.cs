@@ -40,7 +40,7 @@ public partial class MainWindow : Window
     private double lastVolume = .75;
     private Song? Current => currentIndex >= 0 && currentIndex < queue.Count ? queue[currentIndex] : null;
 
-    private enum Page { Home, Library, Favorites, Queue, Collection }
+    private enum Page { Catalog, Picks, Home, Library, Favorites, Queue, Collection }
     private sealed record SavedLibrary(List<Song> Songs, List<string> Favorites);
 
     public MainWindow()
@@ -65,6 +65,8 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            browsing?.Cancel();
+            spectrum?.Close();
             timer.Stop();
             player.Close();
         };
@@ -77,8 +79,14 @@ public partial class MainWindow : Window
         UpdatePlayback();
         timer.Start();
         var paths = Environment.GetCommandLineArgs().Skip(1).ToArray();
-        if (paths is ["--preview"]) OnConnect(this, new RoutedEventArgs());
+        if (paths is ["--catalog"])
+        {
+            Navigate(Page.Catalog);
+            if (CloudLibrary.Configured) OnConnect(this, new RoutedEventArgs());
+        }
+        else if (paths is ["--preview"]) OnConnect(this, new RoutedEventArgs());
         else if (paths.Length > 0) await AddPathsAsync(paths);
+        else if (CloudLibrary.Configured) OnConnect(this, new RoutedEventArgs());
     }
 
     private void RestoreLibrary()
@@ -124,7 +132,8 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Открыть музыку", Multiselect = true,
+            Title = "Открыть музыку",
+            Multiselect = true,
             Filter = "Аудиофайлы|*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac;*.mp4|Все файлы|*.*"
         };
         if (dialog.ShowDialog(this) == true) await AddPathsAsync(dialog.FileNames);
@@ -178,7 +187,8 @@ public partial class MainWindow : Window
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var options = new EnumerationOptions
         {
-            RecurseSubdirectories = true, IgnoreInaccessible = true,
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
             AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System
         };
         foreach (var item in paths)
@@ -212,25 +222,25 @@ public partial class MainWindow : Window
         SetStatus("Подключение…");
         try
         {
-            var songs = await new CloudLibrary().ConnectAsync(this);
-            if (songs.Count > 0)
+            var session = new CloudLibrary();
+            var songs = await session.ConnectAsync(this);
+            if (CloudLibrary.Active == session)
             {
-                var oldStreams = library.Where(song => IsStream(song.Path)).ToArray();
+
                 library.RemoveAll(song => IsStream(song.Path));
                 AddToLibrary(songs);
-                foreach (var old in oldStreams.Where(song => favorites.Remove(song.Path)))
-                {
-                    var refreshed = songs.FirstOrDefault(song => song.Title == old.Title && song.Artist == old.Artist);
-                    if (refreshed is not null) favorites.Add(refreshed.Path);
-                }
+
                 SetStatus("");
-                Navigate(Page.Library);
+                UpdatePlayback();
+                ConnectButton.Content = "⦿     Обновить профиль";
+                if (sender == this && !Environment.GetCommandLineArgs().Contains("--preview")) Render();
+                else Navigate(page == Page.Picks ? Page.Picks : Page.Library);
             }
-            else SetStatus("В профиле нет записей или вход отменён.");
+            else SetStatus("Вход отменён.");
         }
-        catch (Exception failure)
+        catch (Exception)
         {
-            SetStatus(failure.Message);
+            SetStatus("Не удалось подключить профиль. Проверьте вход и соединение.");
         }
         finally
         {
@@ -248,6 +258,8 @@ public partial class MainWindow : Window
 
     private void Navigate(Page next)
     {
+        route = next switch { Page.Catalog => new("home", "Каталог Shalala"), Page.Picks => new("mix", "Для вас"), _ => null };
+        back.Clear();
         page = next;
         changingSearch = true;
         Search.Clear();
@@ -267,8 +279,12 @@ public partial class MainWindow : Window
 
     private void Render()
     {
+        browsing?.Cancel();
+        browsing?.Dispose();
+        browsing = new CancellationTokenSource();
+        CatalogRows.Children.Clear();
         var search = Search.Text.Trim();
-        foreach (var (button, target) in new[] { (HomeNav, Page.Home), (LibraryNav, Page.Library), (FavoritesNav, Page.Favorites), (QueueNav, Page.Queue) })
+        foreach (var (button, target) in new[] { (HomeNav, Page.Home), (CatalogNav, Page.Catalog), (PicksNav, Page.Picks), (LibraryNav, Page.Library), (FavoritesNav, Page.Favorites), (QueueNav, Page.Queue) })
             button.Background = page == target && search.Length == 0 ? Brush("#241b20") : Brushes.Transparent;
         Shortcuts.Children.Clear();
         AlbumCards.Children.Clear();
@@ -285,8 +301,11 @@ public partial class MainWindow : Window
 
         PageTitle.Text = search.Length > 0 ? "Поиск" : page switch
         {
-            Page.Favorites => "Избранное", Page.Library => "Моя фонотека", Page.Queue => "Очередь",
-            Page.Collection => collectionTitle, _ => "Ваша музыка"
+            Page.Favorites => "Избранное",
+            Page.Library => "Моя фонотека",
+            Page.Queue => "Очередь",
+            Page.Collection => collectionTitle,
+            _ => "Ваша музыка"
         };
         SectionTitle.Visibility = Visibility.Collapsed;
         Shortcuts.Visibility = Visibility.Collapsed;
@@ -294,12 +313,21 @@ public partial class MainWindow : Window
         {
             var results = library.Where(song => (song.Title + " " + song.Artist + " " + CollectionName(song))
                 .Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToList();
-            RenderTracks(results, "Треки не найдены.");
+            if (results.Count > 0)
+            {
+                TrackRows.Children.Add(Heading("Ваша фонотека"));
+                RenderTracks(results, "");
+            }
+            _ = BrowseAsync(new("search", search), browsing.Token);
             return;
         }
 
         switch (page)
         {
+            case Page.Catalog:
+            case Page.Picks:
+                if (route != null) { PageTitle.Text = route.Title; _ = BrowseAsync(route, browsing.Token); }
+                break;
             case Page.Home:
                 RenderHome(albums);
                 break;
@@ -307,7 +335,8 @@ public partial class MainWindow : Window
                 RenderTracks(library.ToList(), "Откройте аудиофайлы или подключите Shalala.");
                 break;
             case Page.Favorites:
-                RenderTracks(library.Where(song => favorites.Contains(song.Path)).ToList(), "Добавляйте треки в избранное кнопкой с сердцем.");
+                RenderTracks(library.Where(song => favorites.Contains(song.Path)).ToList(), "Локальное избранное пока пусто.");
+                if (CloudLibrary.Connected) _ = BrowseAsync(new("favorites", "Избранное профиля"), browsing.Token);
                 break;
             case Page.Queue:
                 RenderTracks(queue.ToList(), "Включите трек, чтобы создать очередь.");
@@ -334,29 +363,38 @@ public partial class MainWindow : Window
         Shortcuts.Visibility = Visibility.Visible;
         AddShortcut("Избранное", "\uEB51", 0, (_, _) => Navigate(Page.Favorites));
         AddShortcut("Моя фонотека", "\uE8F1", 1, (_, _) => Navigate(Page.Library));
-        AddShortcut("Открыть файлы", "\uE8E5", 2, OnOpenFiles);
-        AddShortcut("Открыть папку", "\uE838", 3, OnOpenFolder);
-        AddShortcut("Подключить Shalala", "\uE968", 4, OnConnect);
+        AddShortcut("Каталог Shalala", "\uE8F1", 2, (_, _) => Navigate(Page.Catalog));
+        AddShortcut("Рекомендации", "\uE945", 3, (_, _) => Navigate(Page.Picks));
+        AddShortcut("Визуализатор", "\uE9D9", 4, OnSpectrum);
         AddShortcut("Очередь", "\uE90B", 5, (_, _) => Navigate(Page.Queue));
 
         if (albums.Length == 0)
         {
             var drop = new Border
             {
-                CornerRadius = new CornerRadius(10), Background = Brush("#45182028"),
-                BorderThickness = new Thickness(1), BorderBrush = Brush("#54313b"),
-                Height = 180, Child = new StackPanel { VerticalAlignment = VerticalAlignment.Center }
+                CornerRadius = new CornerRadius(10),
+                Background = Brush("#45182028"),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Brush("#54313b"),
+                Height = 180,
+                Child = new StackPanel { VerticalAlignment = VerticalAlignment.Center }
             };
             var content = (StackPanel)drop.Child;
             content.Children.Add(new TextBlock
             {
-                Text = "\uE8E5", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 23,
-                Foreground = Brush("#ff758f"), HorizontalAlignment = HorizontalAlignment.Center
+                Text = "\uE8E5",
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 23,
+                Foreground = Brush("#ff758f"),
+                HorizontalAlignment = HorizontalAlignment.Center
             });
             content.Children.Add(new TextBlock
             {
-                Text = "Перетащите сюда файлы или папку", FontSize = 19,
-                FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Center
+                Text = "Перетащите сюда файлы или папку",
+                FontSize = 19,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 12, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center
             });
             TrackRows.Children.Add(drop);
             return;
@@ -372,15 +410,21 @@ public partial class MainWindow : Window
             panel.Children.Add(cover);
             panel.Children.Add(new TextBlock
             {
-                Text = album.Key, FontWeight = FontWeights.SemiBold, FontSize = 15,
-                TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 9, 0, 3)
+                Text = album.Key,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 15,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 9, 0, 3)
             });
             var subtitle = album.First().Artist;
             panel.Children.Add(Label(subtitle.Length == 0 ? $"{album.Count()} аудиофайлов" : subtitle, 12, (Brush)FindResource("Muted")));
             var button = new Button
             {
-                Content = panel, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Margin = new Thickness(7, 0, 7, 19), ToolTip = album.Key
+                Content = panel,
+                Padding = new Thickness(0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(7, 0, 7, 19),
+                ToolTip = album.Key
             };
             button.Click += (_, _) => OpenCollection(album.Key, album);
             AlbumCards.Children.Add(button);
@@ -394,11 +438,15 @@ public partial class MainWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         var tile = new Border
         {
-            Background = ArtTile.Gradient(art), CornerRadius = new CornerRadius(7, 0, 0, 7),
+            Background = ArtTile.Gradient(art),
+            CornerRadius = new CornerRadius(7, 0, 0, 7),
             Child = new TextBlock
             {
-                Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 21,
-                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center
+                Text = glyph,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 21,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
             }
         };
         grid.Children.Add(tile);
@@ -409,8 +457,12 @@ public partial class MainWindow : Window
         grid.Children.Add(text);
         var button = new Button
         {
-            Content = grid, Background = Brush("#4affafba"), Padding = new Thickness(0),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = 56, Margin = new Thickness(5, 0, 5, 10)
+            Content = grid,
+            Background = Brush("#4affafba"),
+            Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Height = 56,
+            Margin = new Thickness(5, 0, 5, 10)
         };
         button.Click += click;
         Shortcuts.Children.Add(button);
@@ -434,8 +486,10 @@ public partial class MainWindow : Window
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
             var play = new Button
             {
-                HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 0, 10, 0),
-                Height = 48, Background = active ? Brush("#53252f") : Brush("#18ffb7c9"),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(10, 0, 10, 0),
+                Height = 48,
+                Background = active ? Brush("#53252f") : Brush("#18ffb7c9"),
                 ToolTip = "Воспроизвести " + song.Title
             };
             var inner = new Grid();
@@ -456,7 +510,8 @@ public partial class MainWindow : Window
             row.Children.Add(play);
             var favorite = new Button
             {
-                Style = (Style)FindResource("Icon"), Content = favorites.Contains(song.Path) ? "\uEB52" : "\uEB51",
+                Style = (Style)FindResource("Icon"),
+                Content = favorites.Contains(song.Path) ? "\uEB52" : "\uEB51",
                 ToolTip = "Избранное"
             };
             favorite.Click += (_, _) => ToggleFavorite(song);
@@ -497,7 +552,9 @@ public partial class MainWindow : Window
         playing = true;
         SetStatus("");
         UpdatePlayback();
-        Render();
+        // Keep the search filters, loaded catalog page and scroll position during playback.
+        if (Search.Text.Trim().Length == 0 && page is Page.Library or Page.Queue or Page.Collection or Page.Favorites)
+            Render();
     }
 
     private void Advance(bool manual)
@@ -574,6 +631,12 @@ public partial class MainWindow : Window
 
     private void ToggleFavorite(Song song)
     {
+        if (song.Path.StartsWith("https://preview.shalala.ru/api/v1/audio/", StringComparison.Ordinal)
+            && long.TryParse(song.Path.Split('/')[^1], out var id))
+        {
+            ToggleProfileFavorite("track", id);
+            return;
+        }
         if (!favorites.Add(song.Path)) favorites.Remove(song.Path);
         SaveLibrary();
         UpdatePlayback();
@@ -625,6 +688,7 @@ public partial class MainWindow : Window
     private void UpdatePlayback()
     {
         PlaySymbol.Text = playing ? "\uE769" : "\uE768";
+        spectrum?.SetTrack(Current?.Title ?? "Shalala", Current?.Artist ?? "");
         NowTitle.Text = Current?.Title ?? "Музыка с устройства";
         NowArtist.Text = Current is { } song
             ? (song.Artist.Length > 0 ? song.Artist : IsStream(song.Path) ? "Shalala" : "Файл с устройства")
@@ -632,11 +696,15 @@ public partial class MainWindow : Window
         NowArt.Background = ArtTile.Gradient(0);
         NowArt.Child = new TextBlock
         {
-            Text = "\uE9D9", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 20,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            Text = "\uE9D9",
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 20,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
         };
         FavoriteButton.IsEnabled = Current is not null;
-        FavoriteButton.Content = Current is { } active && favorites.Contains(active.Path) ? "\uEB52" : "\uEB51";
+        FavoriteButton.Content = Current is { } active && (favorites.Contains(active.Path) ||
+            CloudLibrary.Active.Listener?.Favorites.Any(f => f.Kind == "track" && active.Path == CloudLibrary.CatalogPath(f.Id)) == true) ? "\uEB52" : "\uEB51";
         UpdatePosition();
     }
 
@@ -654,6 +722,10 @@ public partial class MainWindow : Window
         {
             Search.Clear();
             e.Handled = true;
+        }
+        else if (e.Key == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt && back.Count > 0)
+        {
+            GoBack(); e.Handled = true;
         }
         else if (e.Key == Key.Space && e.OriginalSource is not (TextBox or Button or Slider))
         {

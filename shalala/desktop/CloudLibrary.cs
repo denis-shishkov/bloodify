@@ -1,9 +1,7 @@
 using System.IO;
-
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -11,7 +9,7 @@ using System.Windows.Controls;
 
 namespace Shalala;
 
-public sealed class CloudLibrary
+public sealed partial class CloudLibrary
 {
     const string Origin = "https://preview.shalala.ru";
     readonly HttpClient client = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -20,9 +18,11 @@ public sealed class CloudLibrary
 
     static CloudLibrary? current;
 
+    static readonly string AccessFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ShalalaPreview", "access.txt");
+    internal static bool Configured => File.Exists(AccessFile);
     static string[]? Credentials(Window owner)
     {
-        var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ShalalaPreview", "access.txt");
+        var file = AccessFile;
         if (File.Exists(file))
         {
             var values = File.ReadLines(file).Where(s => s.Contains(':') && !s.Contains("https://"))
@@ -83,11 +83,16 @@ public sealed class CloudLibrary
                 var catalog = item.GetProperty("source").GetString() == "catalog";
                 var target = catalog ? "audio/" + item.GetProperty("track").GetInt64() : "listener/listen?id=" + id;
                 var parts = (item.GetProperty("name").GetString() ?? "Трек").Split(" — ", 2);
-                var key = "https://preview.shalala.ru/api/v1/listener/listen?id=" + id;
+                var key = Origin + "/api/v1/listener/listen?id=" + id;
                 paths[key] = target;
                 songs.Add(new Song(parts[^1], parts.Length == 2 ? parts[0] : "Shalala", key));
+                if (item.GetProperty("track") is { ValueKind: JsonValueKind.Number } track)
+                    personal.TryAdd(track.GetInt64(), songs[^1]);
             }
-            if (songs.Count == 0) { Stop(); return songs; }
+
+            // Account metadata is independent of audio access.
+            try { await LoadProfile(CancellationToken.None); }
+            catch (HttpRequestException) { }
             current?.Stop(); current = this;
 
             return songs;
@@ -100,8 +105,8 @@ public sealed class CloudLibrary
     // Only URLs obtained from the active profile can use its HTTPS session.
     internal static async Task<Stream> OpenAsync(Uri uri, CancellationToken token)
     {
-        var session = current;
-        if (session is null || !session.paths.TryGetValue(uri.AbsoluteUri, out var path))
+        var session = Active;
+        if (!session.paths.TryGetValue(uri.AbsoluteUri, out var path) && !guest.paths.TryGetValue(uri.AbsoluteUri, out path))
             throw new InvalidOperationException("Подключите фонотеку заново.");
         var bytes = await session.client.GetByteArrayAsync(path, token);
         return new MemoryStream(bytes, writable: false);
