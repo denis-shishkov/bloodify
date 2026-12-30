@@ -175,6 +175,7 @@ public partial class MainWindow
 
     private void ShowTrackInfo(Song song)
     {
+        var cloud = CloudLibrary.Active;
         var window = new Window
         {
             Title = "О треке · Shalala", Owner = this, Width = 620, Height = 535,
@@ -201,8 +202,26 @@ public partial class MainWindow
         captions.Children.Add(name); captions.Children.Add(artist);
         var status = Text("Ищем сведения в Shalala…", 14, "#d4b8c2");
         body.Children.Add(status);
+        var sound = Text("", 14, "#ffb9cf");
+        body.Children.Add(sound);
+        SoundStatus? trackSound = null;
+        void UpdateSound()
+        {
+            var profileSound = cloud.GetSoundStatus(song.Path);
+            var latest = profileSound is { Pending: false } ? profileSound : trackSound ?? profileSound;
+            if (latest?.State is "acoustid" or "local" &&
+                cloud.Songs.FirstOrDefault(item => item.Path == song.Path) is { } recognized)
+            {
+                name.Text = recognized.Title;
+                artist.Text = DisplayArtist(recognized.Artist);
+            }
+            sound.Text = latest?.Describe() ?? "";
+            sound.Visibility = sound.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        UpdateSound();
+        cloud.SoundStatusesChanged += UpdateSound;
         using var lifetime = new CancellationTokenSource();
-        window.Closed += (_, _) => lifetime.Cancel();
+        window.Closed += (_, _) => { cloud.SoundStatusesChanged -= UpdateSound; lifetime.Cancel(); };
         Button ActionButton(string label, Action click, bool primary = false)
         {
             var b = Chip(label, click, primary);
@@ -213,10 +232,12 @@ public partial class MainWindow
         {
             try
             {
-                var tags = await (Current?.Path == song.Path && nowDetails != null ? nowDetails : CloudLibrary.Active.TrackInfoAsync(song));
+                var tags = await (Current?.Path == song.Path && nowDetails != null ? nowDetails : cloud.TrackInfoAsync(song));
                 if (!window.IsVisible) return;
-                LyricFiles.Load(CloudLibrary.Active.Email + "|" + song.Path, tags);
+                trackSound = SoundStatus.FromTags(tags);
+                LyricFiles.Load(cloud.Email + "|" + song.Path, tags);
                 name.Text = tags["title"]; artist.Text = DisplayArtist(tags["artist"]);
+                UpdateSound();
                 _ = Cover(cover, tags, lifetime.Token);
                 body.Children.Remove(status);
                 foreach (var (key, title) in new[] { ("album","Альбом"), ("year","Год"), ("albumYear","Год альбома"),

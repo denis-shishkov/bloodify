@@ -121,6 +121,7 @@ public sealed partial class CloudLibrary
         await LoadProfile(CancellationToken.None);
         await ReadListsAsync();
         Songs.Clear(); personal.Clear();
+        var recognition = new Dictionary<string, SoundStatus>();
         foreach (var item in data.GetProperty("items").EnumerateArray())
         {
             var id = item.GetProperty("id").GetGuid();
@@ -130,10 +131,12 @@ public sealed partial class CloudLibrary
             var key = AudioPath(id);
             paths[key] = target;
             var tags = item.TryGetProperty("metadata", out var meta) ? meta.Deserialize<Dictionary<string, string>>() : null;
+            if (SoundStatus.FromTags(tags) is { } sound) recognition[key] = sound;
             Songs.Add(LocalTags.Describe(key, label, tags ?? new()));
             if (item.GetProperty("track") is { ValueKind: JsonValueKind.Number } track)
                 personal.TryAdd(track.GetInt64(), Songs[^1]);
         }
+        SetSoundStatuses(recognition);
     }
 
     internal async Task<Song> ResolveFileAsync(string file)
@@ -187,12 +190,13 @@ public sealed partial class CloudLibrary
         Lists = await res.Content.ReadFromJsonAsync<Lists>() ?? throw new InvalidDataException();
     }
     internal async Task ChangeAsync(object values) => Lists = await PostAsync<Lists>("playlist", values);
-    internal void Use() { current?.Stop(); current = this; }
-    internal void Stop() => client.Dispose();
+    internal void Use() { current?.Stop(); current = this; StartSoundPolling(); }
+    internal void Stop() { StopSoundPolling(); client.Dispose(); }
     internal static async Task LogoutAsync()
     {
         var session = current;
         current = null;
+        session?.StopSoundPolling();
         try
         {
             Forget();

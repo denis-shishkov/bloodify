@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 
 namespace Shalala;
 
@@ -40,11 +41,34 @@ public partial class MainWindow
     private void ApplyProfile()
     {
         var cloud = CloudLibrary.Active;
+        cloud.RecognitionCompleted -= ApplyRecognition;
+        cloud.RecognitionCompleted += ApplyRecognition;
+        Closed -= StopSoundPollingOnClose;
+        Closed += StopSoundPollingOnClose;
         library.RemoveAll(song => IsStream(song.Path));
         AddToLibrary(cloud.Songs);
         ConnectButton.Content = Label("⦿     " + cloud.DisplayName, 14);
         ConnectButton.ToolTip = cloud.Email;
         SetStatus(""); UpdatePlayback(); Render();
+    }
+    private void ApplyRecognition()
+    {
+        var songs = CloudLibrary.Active.Songs.ToDictionary(s => s.Path);
+        foreach (var list in new[] { library, queue, collection })
+            for (int i = 0; i < list.Count; i++)
+                if (songs.TryGetValue(list[i].Path, out var updated)) list[i] = updated;
+        UpdatePlayback();
+        if (writingList || Search.Text.Length != 0 || Mouse.LeftButton == MouseButtonState.Pressed ||
+            page is Page.Catalog or Page.Picks) return;
+        var offset = MainScroll.VerticalOffset;
+        Render();
+        MainScroll.ScrollToVerticalOffset(offset);
+    }
+
+    private void StopSoundPollingOnClose(object? sender, EventArgs e)
+    {
+        CloudLibrary.Active.RecognitionCompleted -= ApplyRecognition;
+        CloudLibrary.Active.StopSoundPolling();
     }
     private bool EnsureProfile()
     {
@@ -168,7 +192,7 @@ public partial class MainWindow
         {
             if (!EnsureProfile()) return;
             var cloud = CloudLibrary.Active;
-            if (MessageBox.Show(this, $"Загрузить «{song.Title}» в личную фонотеку {cloud.Email} на preview.shalala.ru? Запись будет доступна всем, у кого есть доступ к этому профилю.", "Загрузка в Shalala", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (MessageBox.Show(this, $"Загрузить «{song.Title}» в личную фонотеку {cloud.Email} на preview.shalala.ru? Запись будет доступна всем, у кого есть доступ к этому профилю. Для распознавания в AcoustID передаются отпечаток и длительность.", "Загрузка в Shalala", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             button.IsEnabled = false;
             SetStatus("Загрузка в профиль…");
             try
@@ -176,7 +200,10 @@ public partial class MainWindow
                 var item = SongKey(await cloud.ResolveFileAsync(song.Path));
                 if (cloud != CloudLibrary.Active) return;
                 ApplyProfile();
-                SetStatus(item.Track != null ? "Трек найден в каталоге." : "Запись в фонотеке профиля.");
+                SetStatus(item.Track != null ? "Трек найден в каталоге." :
+                    item.Audio is Guid audio && cloud.GetSoundStatus(CloudLibrary.AudioPath(audio))?.Pending == true
+                        ? "Запись в фонотеке профиля. Ищем совпадение по звуку."
+                        : "Запись в фонотеке профиля.");
                 ChooseList(item, ListsNav);
             }
             catch (SessionExpiredException) { Expire(cloud); }

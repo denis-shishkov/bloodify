@@ -206,7 +206,7 @@ public partial class MainWindow
                 .Select(file => new PlaylistChoice(Path.GetFileName(file), File: file)).ToArray());
             foreach (ListBoxItem row in results.Items)
                 if (row.IsEnabled) row.IsSelected = true;
-            status.Text = "Файлы, которых нет в Shalala, будут загружены в личную фонотеку " + cloud.Email + ".";
+            status.Text = "Новые файлы попадут в фонотеку " + cloud.Email + ". Для распознавания в AcoustID передаются отпечаток и длительность.";
         }
 
         async Task AddSelected()
