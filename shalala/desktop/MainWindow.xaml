@@ -129,7 +129,7 @@
           </Grid>
         </Border>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,7,0">
-            <Button x:Name="UpdateButton" Style="{StaticResource Icon}" ToolTip="Проверить обновления" Click="OnCheckUpdates" Content="&#xE895;" />
+            <Button x:Name="UpdateButton" Style="{StaticResource Icon}" ToolTip="Что нового и обновления" AutomationProperties.Name="Что нового и обновления" Click="OnCheckUpdates" Content="&#xE895;" />
             <Button Style="{StaticResource Icon}" ToolTip="Свернуть" Click="OnMinimize" Content="&#xE921;" />
           <Button x:Name="MaximizeButton" Style="{StaticResource Icon}" ToolTip="Развернуть или восстановить" Click="OnMaximize" Content="&#xE922;" />
           <Button Style="{StaticResource Icon}" ToolTip="Закрыть" Click="OnClose" Content="&#xE8BB;" />

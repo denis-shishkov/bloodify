@@ -75,6 +75,7 @@ public partial class MainWindow : Window
             spectrum?.Close();
             timer.Stop();
             player.Close();
+            FinishUpdates();
         };
     }
 
@@ -84,7 +85,7 @@ public partial class MainWindow : Window
         Render();
         UpdatePlayback();
         timer.Start();
-        _ = CheckUpdatesAsync(false);
+        StartUpdates();
         var paths = Environment.GetCommandLineArgs().Skip(1).ToArray();
         var restore = paths.Length == 0 || paths is ["--preview"] or ["--catalog"];
         if (paths is ["--catalog"]) Navigate(Page.Catalog);

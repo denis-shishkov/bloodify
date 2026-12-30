@@ -1,12 +1,11 @@
 using System.Buffers;
 using System.IO;
 using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
-using Microsoft.Win32;
+
 
 namespace Shalala;
 
@@ -19,78 +18,129 @@ public partial class MainWindow
         UseCookies = false
     }) { Timeout = Timeout.InfiniteTimeSpan };
 
-    private UpdateRelease? availableUpdate;
+    private ReleaseNotesWindow? notes;
+    private readonly CancellationTokenSource updateLifetime = new();
+    private byte[]? pendingManifest;
     private bool checkingUpdates;
+    private string updateStatus = "Проверяю обновления…";
+    private readonly System.Windows.Threading.DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(6) };
 
-    private async void OnCheckUpdates(object sender, RoutedEventArgs e) => await CheckUpdatesAsync(true);
+    private void OnCheckUpdates(object sender, RoutedEventArgs e) => ShowNotes();
 
-    private async Task CheckUpdatesAsync(bool interactive)
+    private void ShowNotes()
     {
-        if (checkingUpdates) return;
-        if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
-        {
-            if (interactive) SetStatus("Обновления доступны для сборки Windows x64.");
-            return;
-        }
+        if (notes != null) { notes.Activate(); return; }
+        notes = new ReleaseNotesWindow(this, PlayerUpdates.Version.ToString(), () => _ = CheckUpdatesAsync());
+        notes.Closed += (_, _) => notes = null;
+        notes.Show();
+        UpdateMessage(updateStatus);
+    }
 
-        checkingUpdates = true;
-        UpdateButton.IsEnabled = false;
+    internal void ShowReleaseOnFirstRun()
+    {
+        var seen = Path.Combine(PlayerUpdates.Folder, "seen.txt");
         try
         {
-            if (availableUpdate is null || DateTimeOffset.UtcNow >= availableUpdate.ExpiresAt)
+            if (PlayerUpdates.Rollback == null && File.Exists(seen) &&
+                File.ReadAllText(seen) == PlayerUpdates.Version.ToString()) return;
+            ShowNotes();
+            Directory.CreateDirectory(PlayerUpdates.Folder);
+            foreach (var part in Directory.EnumerateFiles(PlayerUpdates.Folder, ".shalala-*.part"))
             {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                using var response = await UpdateClient.GetAsync(new Uri(UpdateDirectory, "latest.json"),
-                    HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-                response.EnsureSuccessStatusCode();
-                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-                var buffer = new byte[16 * 1024 + 1];
-                var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, deadline.Token);
-                if (length == buffer.Length) throw new InvalidDataException("Update manifest is too large.");
-
-                var release = UpdateRelease.Verify(buffer.AsSpan(0, length), DateTimeOffset.UtcNow);
-                var current = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
-                availableUpdate = release.Version > Version.Parse(current) ? release : null;
+                try { if (File.GetLastWriteTimeUtc(part) < DateTime.UtcNow.AddDays(-1)) File.Delete(part); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
-
-            if (availableUpdate is { } update)
-            {
-                UpdateButton.Content = "\uE896";
-                UpdateButton.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "Accent");
-                UpdateButton.ToolTip = $"Скачать Shalala {update.Version}";
-                if (interactive)
-                {
-                    var save = new SaveFileDialog { FileName = update.FileName, Filter = "Приложение Windows (*.exe)|*.exe" };
-                    if (save.ShowDialog(this) == true)
-                    {
-                        SetStatus($"Скачивается Shalala {update.Version}…");
-                        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-                        await DownloadUpdateAsync(update, save.FileName, deadline.Token);
-                        SetStatus($"Shalala {update.Version} сохранена в {save.FileName}");
-                    }
-                }
-            }
-            else if (interactive)
-            {
-                SetStatus("Установлена актуальная версия Shalala.");
-            }
+            File.WriteAllText(seen, PlayerUpdates.Version.ToString());
         }
-        catch (Exception failure) when (failure is IOException or HttpRequestException or
-            UnauthorizedAccessException or OperationCanceledException or CryptographicException or JsonException or FormatException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void UpdateMessage(string text)
+    {
+        updateStatus = text;
+        var message = PlayerUpdates.Rollback is { } failed
+            ? $"Сбой запуска {failed}. Восстановлена версия {PlayerUpdates.Version}. " + text : text;
+        notes?.SetStatus(message, checkingUpdates);
+        UpdateButton.ToolTip = "Что нового и обновления · " + message;
+        UpdateButton.Content = pendingManifest == null ? "\uE895" : "\uE896";
+        if (pendingManifest != null) UpdateButton.SetResourceReference(ForegroundProperty, "Accent");
+        else UpdateButton.ClearValue(ForegroundProperty);
+    }
+
+    private void StartUpdates()
+    {
+        updateTimer.Tick += async (_, _) => await CheckUpdatesAsync();
+        updateTimer.Start();
+        _ = CheckUpdatesAsync();
+    }
+
+    private void FinishUpdates()
+    {
+        updateTimer.Stop();
+        updateLifetime.Cancel();
+        if (pendingManifest == null) return;
+        try { PlayerUpdates.Activate(pendingManifest); }
+        catch (Exception)
         {
-            if (interactive) SetStatus("Не удалось получить или проверить обновление Shalala.");
+            // Keep the last working build. A cached download is rechecked at next startup.
+        }
+    }
+
+    private async Task CheckUpdatesAsync()
+    {
+        if (checkingUpdates || updateLifetime.IsCancellationRequested) return;
+        if (!PlayerUpdates.Supported)
+        {
+            UpdateMessage("Автообновления доступны в автономной сборке Windows x64.");
+            return;
+        }
+        checkingUpdates = true;
+        var previousStatus = updateStatus;
+        UpdateMessage("Проверяю обновления…");
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(updateLifetime.Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+            using var response = await UpdateClient.GetAsync(new Uri(UpdateDirectory, "latest.json"),
+                HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+            var buffer = new byte[16 * 1024 + 1];
+            var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, deadline.Token);
+            if (length == buffer.Length) throw new InvalidDataException();
+            var manifest = buffer[..length];
+            var release = UpdateRelease.Verify(manifest, DateTimeOffset.UtcNow);
+            if (release.Version <= PlayerUpdates.Version)
+            {
+                pendingManifest = null;
+                UpdateMessage("Установлена последняя версия.");
+                return;
+            }
+            if (PlayerUpdates.Blocked(release))
+            {
+                UpdateMessage($"Версия {release.Version} пропущена после сбоя. Ждём следующий выпуск.");
+                return;
+            }
+            UpdateMessage($"Загружаю {release.Version} · {Math.Ceiling(release.Size / 1048576d)} МБ");
+            Directory.CreateDirectory(PlayerUpdates.Folder);
+            using var download = CancellationTokenSource.CreateLinkedTokenSource(updateLifetime.Token);
+            download.CancelAfter(TimeSpan.FromMinutes(15));
+            if (!await Task.Run(() => PlayerUpdates.Cached(release), download.Token))
+                await DownloadUpdateAsync(release, PlayerUpdates.FileFor(release), download.Token);
+            download.Token.ThrowIfCancellationRequested();
+            pendingManifest = manifest;
+            UpdateMessage($"Версия {release.Version} установится при закрытии плеера.");
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or UnauthorizedAccessException or
+            OperationCanceledException or CryptographicException or JsonException or FormatException or InvalidDataException)
+        {
+            if (!updateLifetime.IsCancellationRequested)
+                UpdateMessage(pendingManifest == null ? "Не удалось проверить или загрузить обновление. Повторите позже." : previousStatus);
         }
         finally
         {
-            if (availableUpdate?.ExpiresAt <= DateTimeOffset.UtcNow) availableUpdate = null;
-            if (availableUpdate is null)
-            {
-                UpdateButton.Content = "\uE895";
-                UpdateButton.ClearValue(System.Windows.Controls.Control.ForegroundProperty);
-                UpdateButton.ToolTip = "Проверить обновления";
-            }
-            UpdateButton.IsEnabled = true;
             checkingUpdates = false;
+            if (!updateLifetime.IsCancellationRequested) UpdateMessage(updateStatus);
         }
     }
 

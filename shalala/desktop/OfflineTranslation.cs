@@ -11,7 +11,7 @@ internal static class OfflineTranslation
     {
         if (lines.Length is 0 or > 600 || lines.Any(line => line.Length > 600))
             throw new InvalidDataException();
-        var dir = Path.Combine(AppContext.BaseDirectory, "translation");
+        var dir = Path.Combine(PlayerUpdates.AppFolder, "translation");
         var start = new ProcessStartInfo(Path.Combine(dir, "env", "Scripts", "python.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true,

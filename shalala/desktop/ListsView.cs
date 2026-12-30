@@ -69,6 +69,9 @@ public partial class MainWindow
             finally { ConnectButton.IsEnabled = true; }
         };
         menu.Items.Add(refresh);
+        var updates = new MenuItem { Header = "Что нового" };
+        updates.Click += (_, _) => ShowNotes();
+        menu.Items.Add(updates);
         var logout = new MenuItem { Header = "Выйти из Shalala" };
         logout.Click += (_, _) => Expire(cloud, false);
         menu.Items.Add(logout);
