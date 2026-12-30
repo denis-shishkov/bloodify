@@ -22,6 +22,7 @@ public partial class MainWindow
     private readonly CancellationTokenSource updateLifetime = new();
     private byte[]? pendingManifest;
     private bool checkingUpdates;
+    private int? downloadPercent;
     private string updateStatus = "Проверяю обновления…";
     private readonly System.Windows.Threading.DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(6) };
 
@@ -33,7 +34,7 @@ public partial class MainWindow
         notes = new ReleaseNotesWindow(this, PlayerUpdates.Version.ToString(), () => _ = CheckUpdatesAsync());
         notes.Closed += (_, _) => notes = null;
         notes.Show();
-        UpdateMessage(updateStatus);
+        UpdateMessage(updateStatus, downloadPercent);
     }
 
     internal void ShowReleaseOnFirstRun()
@@ -55,13 +56,14 @@ public partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private void UpdateMessage(string text)
+    private void UpdateMessage(string text, int? percent = null)
     {
+        downloadPercent = percent;
         updateStatus = text;
         var message = PlayerUpdates.Rollback is { } failed
             ? $"Сбой запуска {failed}. Восстановлена версия {PlayerUpdates.Version}. " + text : text;
-        notes?.SetStatus(message, checkingUpdates);
-        UpdateButton.ToolTip = "Что нового и обновления · " + message;
+        notes?.SetStatus(message, checkingUpdates, percent);
+        UpdateButton.ToolTip = "Что нового и обновления · " + message + (percent.HasValue ? $" · {percent} %" : "");
         UpdateButton.Content = pendingManifest == null ? "\uE895" : "\uE896";
         if (pendingManifest != null) UpdateButton.SetResourceReference(ForegroundProperty, "Accent");
         else UpdateButton.ClearValue(ForegroundProperty);
@@ -96,6 +98,7 @@ public partial class MainWindow
         }
         checkingUpdates = true;
         var previousStatus = updateStatus;
+        bool downloadFinished = false;
         UpdateMessage("Проверяю обновления…");
         try
         {
@@ -121,30 +124,38 @@ public partial class MainWindow
                 UpdateMessage($"Версия {release.Version} пропущена после сбоя. Ждём следующий выпуск.");
                 return;
             }
-            UpdateMessage($"Загружаю {release.Version} · {Math.Ceiling(release.Size / 1048576d)} МБ");
+            void Report(long bytes)
+            {
+                if (downloadFinished || updateLifetime.IsCancellationRequested) return;
+                int percent = (int)(100L * bytes / release.Size);
+                UpdateMessage($"Загружаю {release.Version} · {bytes / 1048576d:F1} из {release.Size / 1048576d:F1} МБ", percent);
+            }
+            Report(0);
             Directory.CreateDirectory(PlayerUpdates.Folder);
             using var download = CancellationTokenSource.CreateLinkedTokenSource(updateLifetime.Token);
             download.CancelAfter(TimeSpan.FromMinutes(15));
             if (!await Task.Run(() => PlayerUpdates.Cached(release), download.Token))
-                await DownloadUpdateAsync(release, PlayerUpdates.FileFor(release), download.Token);
+                await DownloadUpdateAsync(release, PlayerUpdates.FileFor(release), download.Token, new Progress<long>(Report));
+            downloadFinished = true;
             download.Token.ThrowIfCancellationRequested();
             pendingManifest = manifest;
-            UpdateMessage($"Версия {release.Version} установится при закрытии плеера.");
+            UpdateMessage($"Версия {release.Version} установится при закрытии плеера.", 100);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or UnauthorizedAccessException or
             OperationCanceledException or CryptographicException or JsonException or FormatException or InvalidDataException)
         {
+            downloadFinished = true;
             if (!updateLifetime.IsCancellationRequested)
                 UpdateMessage(pendingManifest == null ? "Не удалось проверить или загрузить обновление. Повторите позже." : previousStatus);
         }
         finally
         {
             checkingUpdates = false;
-            if (!updateLifetime.IsCancellationRequested) UpdateMessage(updateStatus);
+            if (!updateLifetime.IsCancellationRequested) UpdateMessage(updateStatus, downloadPercent);
         }
     }
 
-    private static async Task DownloadUpdateAsync(UpdateRelease update, string destination, CancellationToken cancellationToken)
+    private static async Task DownloadUpdateAsync(UpdateRelease update, string destination, CancellationToken cancellationToken, IProgress<long> progress)
     {
         using var response = await UpdateClient.GetAsync(new Uri(UpdateDirectory, update.FileName),
             HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -153,6 +164,7 @@ public partial class MainWindow
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
         var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".shalala-{Guid.NewGuid():N}.part");
+        int lastPercent = 0;
         long length = 0;
         bool created = false;
         try
@@ -167,6 +179,12 @@ public partial class MainWindow
                     if (length > update.Size) throw new InvalidDataException("Update size mismatch.");
                     hash.AppendData(buffer.AsSpan(0, count));
                     await file.WriteAsync(buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+                    var percent = (int)(length * 100L / update.Size);
+                    if (percent > lastPercent && percent < 100)
+                    {
+                        lastPercent = percent;
+                        progress.Report(length);
+                    }
                 }
             }
 
