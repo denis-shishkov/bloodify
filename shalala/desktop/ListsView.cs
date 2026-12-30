@@ -192,7 +192,7 @@ public partial class MainWindow
         {
             if (!EnsureProfile()) return;
             var cloud = CloudLibrary.Active;
-            if (MessageBox.Show(this, $"Загрузить «{song.Title}» в личную фонотеку {cloud.Email} на preview.shalala.ru? Запись будет доступна всем, у кого есть доступ к этому профилю. Для распознавания в AcoustID передаются отпечаток и длительность.", "Загрузка в Shalala", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (MessageBox.Show(this, $"Загрузить «{song.Title}» в личную фонотеку {cloud.Email} на preview.shalala.ru? Запись будет доступна всем, у кого есть доступ к этому профилю. AcoustID получает отпечаток и длительность. При неуверенном результате Shazam получает отдельный отпечаток.", "Загрузка в Shalala", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             button.IsEnabled = false;
             SetStatus("Загрузка в профиль…");
             try

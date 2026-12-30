@@ -209,7 +209,7 @@ public partial class MainWindow
         {
             var profileSound = cloud.GetSoundStatus(song.Path);
             var latest = profileSound is { Pending: false } ? profileSound : trackSound ?? profileSound;
-            if (latest?.State is "acoustid" or "local" &&
+            if (latest?.State is "acoustid" or "local" or "shazam" &&
                 cloud.Songs.FirstOrDefault(item => item.Path == song.Path) is { } recognized)
             {
                 name.Text = recognized.Title;

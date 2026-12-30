@@ -206,7 +206,7 @@ public partial class MainWindow
                 .Select(file => new PlaylistChoice(Path.GetFileName(file), File: file)).ToArray());
             foreach (ListBoxItem row in results.Items)
                 if (row.IsEnabled) row.IsSelected = true;
-            status.Text = "Новые файлы попадут в фонотеку " + cloud.Email + ". Для распознавания в AcoustID передаются отпечаток и длительность.";
+            status.Text = "Новые файлы попадут в фонотеку " + cloud.Email + ". AcoustID получает отпечаток и длительность. При неуверенном результате Shazam получает отдельный отпечаток.";
         }
 
         async Task AddSelected()
