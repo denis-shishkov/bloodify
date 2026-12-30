@@ -84,8 +84,8 @@
     <Grid.RowDefinitions><RowDefinition /><RowDefinition Height="78" /></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="240" /><ColumnDefinition /></Grid.ColumnDefinitions>
     <Border Background="#0b090b" BorderBrush="#2c171d" BorderThickness="0,0,1,0">
-      <DockPanel Margin="12,13,12,10">
-        <StackPanel DockPanel.Dock="Top">
+      <ScrollViewer Margin="12,13,12,10" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
           <StackPanel Orientation="Horizontal" Margin="12,4,0,18" MouseLeftButtonDown="OnTitleDrag">
             <Image Source="Shalala.png" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality" />
             <TextBlock Text="Shalala" FontSize="25" FontWeight="Bold" Margin="10,0,0,0" />
@@ -100,14 +100,14 @@
           <Button x:Name="FavoritesNav" Style="{StaticResource Nav}" Tag="Favorites" Click="OnNavigate" Content="♡     Избранное" />
           <Button x:Name="LibraryNav" Style="{StaticResource Nav}" Tag="Library" Click="OnNavigate" Content="▤     Моя фонотека" />
           <Button x:Name="ListsNav" Style="{StaticResource Nav}" Tag="Lists" Click="OnNavigate" Content="♫     Плейлисты" />
+          <Button x:Name="ArtistsNav" Style="{StaticResource Nav}" Tag="Artists" Click="OnNavigate" Content="♬     Исполнители" />
+          <Button x:Name="AlbumsNav" Style="{StaticResource Nav}" Tag="Albums" Click="OnNavigate" Content="◉     Альбомы" />
           <Button x:Name="QueueNav" Style="{StaticResource Nav}" Tag="Queue" Click="OnNavigate" Content="☷     Очередь" />
           <Border Height="1" Background="#2b2025" Margin="0,14,0,8" />
           <Button x:Name="ConnectButton" Style="{StaticResource Nav}" Click="OnConnect" Content="⦿     Войти в Shalala" />
           <TextBlock x:Name="StatusText" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="12,5,12,12" />
-          <TextBlock x:Name="SidebarHeading" Text="Альбомы, артисты и папки" ToolTip="Если альбом не указан, треки группируются по исполнителю или папке с файлами." Foreground="{StaticResource Muted}" Margin="12,5,0,7" FontSize="12" />
         </StackPanel>
-        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="SidebarAlbums" /></ScrollViewer>
-      </DockPanel>
+      </ScrollViewer>
     </Border>
     <Grid Grid.Column="1">
       <Grid.Background>

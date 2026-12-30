@@ -11,10 +11,17 @@ public sealed partial class CloudLibrary
 {
     private static readonly SemaphoreSlim imageSlots = new(4);
     private static readonly Dictionary<string, BitmapImage?> covers = new();
-
-    internal async Task LoadArtAsync(Border target, string kind, long id, CancellationToken token)
+    private static readonly HttpClient releaseImages = new(new HttpClientHandler
     {
-        var path = $"artwork/{kind}/{id}";
+        AllowAutoRedirect = false, UseCookies = false
+    }) { MaxResponseContentBufferSize = 1024 * 1024, Timeout = TimeSpan.FromSeconds(8) };
+
+    internal async Task LoadArtAsync(Border target, string kind, long id, CancellationToken token, Uri? artwork = null)
+    {
+        if (artwork != null && (artwork.Scheme != "https" || !artwork.IsDefaultPort ||
+            artwork.UserInfo != "" || !artwork.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)
+            || !artwork.AbsolutePath.StartsWith("/image/thumb/Music", StringComparison.Ordinal))) return;
+        var path = artwork?.AbsoluteUri ?? $"artwork/{kind}/{id}";
         try
         {
             await imageSlots.WaitAsync(token);
@@ -22,7 +29,7 @@ public sealed partial class CloudLibrary
             {
                 if (!covers.TryGetValue(path, out var image))
                 {
-                    using var response = await client.GetAsync(path, token);
+                    using var response = await (artwork == null ? client : releaseImages).GetAsync(path, token);
                     if (response.StatusCode != HttpStatusCode.NotFound)
                     {
                         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "image/jpeg") return;

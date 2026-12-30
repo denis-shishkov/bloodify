@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using TagLib;
 
 namespace Shalala;
@@ -9,6 +10,41 @@ internal static class LocalTags
 {
     private const int MaxCoverBytes = 8 * 1024 * 1024;
     private const int MaxLyricsBytes = 256 * 1024;
+
+    private static string Clean(string value)
+    {
+        var label = Regex.Replace(value.Replace('_', ' ').Trim(), @"\s+", " ");
+        return Regex.Replace(label, @"(?:[\s\-–—]+[\[(]?(?:kissvk\.com|skysound\.cc|(?:96|128|160|192|224|256|320)\s*kbps)[\])]?)+$", "", RegexOptions.IgnoreCase).Trim();
+    }
+
+    internal static Song Describe(string path, string name, Dictionary<string, string> tags)
+    {
+        var label = Clean(name);
+        var title = tags.GetValueOrDefault("title") ?? "";
+        var artist = tags.GetValueOrDefault("artist") ?? "";
+        var parts = label.Split([" - ", " — ", " – "], 2, StringSplitOptions.TrimEntries);
+        if (parts.Length == 1 && label.Count(c => c == '-') == 1 && Regex.IsMatch(name, @"(kissvk\.com|skysound\.cc)", RegexOptions.IgnoreCase))
+            parts = label.Split('-', 2, StringSplitOptions.TrimEntries);
+        if (parts.Length == 2 && parts.All(p => p.Length > 0) && !int.TryParse(parts[0], out _))
+        {
+            if (artist.Length == 0 && (title.Length == 0 || Clean(title) == label || title == parts[1]))
+                artist = parts[0];
+            if (artist == parts[0] && (title.Length == 0 || Clean(title) == label)) title = parts[1];
+        }
+        var year = tags.GetValueOrDefault("year") ?? tags.GetValueOrDefault("albumYear");
+        if (year?.Length > 4 && year[4] == '-') year = year[..4];
+        return new Song(title.Length > 0 ? title : label, artist, path)
+        {
+            Album = tags.GetValueOrDefault("album"), AlbumArtist = tags.GetValueOrDefault("albumArtist"), Year = year
+        };
+    }
+
+    internal static Song RefreshSaved(Song song)
+    {
+        if (!string.IsNullOrWhiteSpace(song.Artist) && song.Artist != "Shalala") return song;
+        var parsed = Describe(song.Path, Path.GetFileNameWithoutExtension(song.Path), new());
+        return song with { Artist = parsed.Artist, Title = parsed.Artist.Length > 0 ? parsed.Title : Clean(song.Title) };
+    }
 
     internal static Dictionary<string, string> Read(string path, bool full = true)
     {
@@ -84,6 +120,12 @@ internal static class LocalTags
             // Sidecar files can still provide metadata when the audio tags are unreadable.
         }
 
+        if (!result.ContainsKey("artist") || !result.ContainsKey("title"))
+        {
+            var inferred = Describe(path, Path.GetFileNameWithoutExtension(path), result);
+            if (inferred.Artist.Length > 0) result["artist"] = inferred.Artist;
+            result["title"] = inferred.Title;
+        }
         if (!full) return result;
 
         Set("lyrics", ReadText(Path.ChangeExtension(path, ".lrc")) ?? ReadText(Path.ChangeExtension(path, ".txt")), MaxLyricsBytes);

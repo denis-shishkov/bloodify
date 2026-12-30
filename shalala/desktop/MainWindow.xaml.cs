@@ -12,6 +12,7 @@ namespace Shalala;
 public sealed record Song(string Title, string Artist, string Path)
 {
     public string? Album { get; init; }
+    public string? AlbumArtist { get; init; }
     public string? Year { get; init; }
 }
 
@@ -44,7 +45,7 @@ public partial class MainWindow : Window
     private double lastVolume = .75;
     private Song? Current => currentIndex >= 0 && currentIndex < queue.Count ? queue[currentIndex] : null;
 
-    private enum Page { Lists, Catalog, Picks, Home, Library, Favorites, Queue, Collection }
+    private enum Page { Lists, Artists, Albums, Catalog, Picks, Home, Library, Favorites, Queue, Collection }
     private sealed record SavedLibrary(List<Song> Songs, List<string> Favorites);
 
     public MainWindow()
@@ -103,7 +104,7 @@ public partial class MainWindow : Window
             if (!File.Exists(StatePath)) return;
             var saved = JsonSerializer.Deserialize<SavedLibrary>(File.ReadAllText(StatePath));
             if (saved is null) return;
-            library.AddRange(saved.Songs.Where(song => File.Exists(song.Path)));
+            library.AddRange(saved.Songs.Where(song => File.Exists(song.Path)).Select(LocalTags.RefreshSaved));
             favorites.UnionWith(saved.Favorites.Where(path => !IsStream(path)));
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or JsonException)
@@ -209,11 +210,7 @@ public partial class MainWindow : Window
                 var path = Path.GetFullPath(filename);
                 if (!visited.Add(path)) continue;
                 var name = Path.GetFileNameWithoutExtension(path);
-                var parts = name.Split(" - ", 2, StringSplitOptions.TrimEntries);
-                var tags = LocalTags.Read(path, false);
-                songs.Add(new Song(tags.GetValueOrDefault("title") ?? parts[^1],
-                    tags.GetValueOrDefault("artist") ?? (parts.Length == 2 ? parts[0] : ""), path)
-                    { Album = tags.GetValueOrDefault("album"), Year = tags.GetValueOrDefault("year") });
+                songs.Add(LocalTags.Describe(path, name, LocalTags.Read(path, false)));
             }
         }
         return songs;
@@ -262,26 +259,20 @@ public partial class MainWindow : Window
         browsing = new CancellationTokenSource();
         CatalogRows.Children.Clear();
         var search = Search.Text.Trim();
-        foreach (var (button, target) in new[] { (HomeNav, Page.Home), (CatalogNav, Page.Catalog), (PicksNav, Page.Picks), (LibraryNav, Page.Library), (FavoritesNav, Page.Favorites), (QueueNav, Page.Queue), (ListsNav, Page.Lists) })
-            button.Background = page == target && search.Length == 0 ? Brush("#241b20") : Brushes.Transparent;
+        var navigationPage = page == Page.Collection ? collectionSource : page;
+        foreach (var (button, target) in new[] { (HomeNav, Page.Home), (CatalogNav, Page.Catalog), (PicksNav, Page.Picks), (LibraryNav, Page.Library), (FavoritesNav, Page.Favorites), (QueueNav, Page.Queue), (ListsNav, Page.Lists), (ArtistsNav, Page.Artists), (AlbumsNav, Page.Albums) })
+            button.Background = navigationPage == target && search.Length == 0 ? Brush("#241b20") : Brushes.Transparent;
         Shortcuts.Children.Clear();
         AlbumCards.Children.Clear();
-        SidebarAlbums.Children.Clear();
         TrackRows.Children.Clear();
-        var albums = library.GroupBy(CollectionName).ToArray();
-        SidebarHeading.Visibility = albums.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var album in albums)
-        {
-            var button = new Button { Style = (Style)FindResource("Nav"), Content = Label("◉    " + album.Key, 13) };
-            button.Click += (_, _) => OpenCollection(album.Key, album);
-            SidebarAlbums.Children.Add(button);
-        }
 
         PageTitle.Text = search.Length > 0 ? "Поиск" : page switch
         {
             Page.Favorites => "Избранное",
             Page.Library => "Моя фонотека",
             Page.Queue => "Очередь",
+            Page.Artists => "Исполнители",
+            Page.Albums => "Альбомы",
             Page.Collection => collectionTitle,
             _ => "Ваша музыка"
         };
@@ -289,7 +280,8 @@ public partial class MainWindow : Window
         Shortcuts.Visibility = Visibility.Collapsed;
         if (search.Length > 0)
         {
-            var results = library.Where(song => (song.Title + " " + song.Artist + " " + CollectionName(song))
+            var results = library.Where(song => (song.Title + " " + ArtistName(song) + " " + song.Album + " " +
+                (IsStream(song.Path) ? "" : Path.GetFileName(Path.GetDirectoryName(song.Path))))
                 .Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToList();
             if (results.Count > 0)
             {
@@ -305,12 +297,18 @@ public partial class MainWindow : Window
             case Page.Lists:
                 RenderLists(browsing.Token);
                 break;
+            case Page.Artists:
+                RenderLibraryGroups(ArtistGroups(), "В фонотеке пока нет треков.");
+                break;
+            case Page.Albums:
+                RenderLibraryGroups(AlbumGroups(), "В фонотеке пока нет треков с названием альбома.");
+                break;
             case Page.Catalog:
             case Page.Picks:
                 if (route != null) { PageTitle.Text = route.Title; _ = BrowseAsync(route, browsing.Token); }
                 break;
             case Page.Home:
-                RenderHome(albums);
+                RenderHome(AlbumGroups());
                 break;
             case Page.Library:
                 RenderTracks(library.ToList(), "Откройте аудиофайлы или подключите Shalala.");
@@ -323,24 +321,16 @@ public partial class MainWindow : Window
                 RenderTracks(queue.ToList(), "Включите трек, чтобы создать очередь.");
                 break;
             case Page.Collection:
+                var previous = Chip("‹  " + (collectionSource == Page.Artists ? "Все исполнители" : "Все альбомы"),
+                    () => Navigate(collectionSource));
+                previous.HorizontalAlignment = HorizontalAlignment.Left;
+                TrackRows.Children.Add(previous);
                 RenderTracks(collection, "В подборке нет треков.");
                 break;
         }
     }
 
-    private static string CollectionName(Song song) =>
-        !string.IsNullOrWhiteSpace(song.Album) ? song.Album :
-        IsStream(song.Path) ? (song.Artist.Length > 0 ? song.Artist : "Shalala") :
-        Path.GetFileName(Path.GetDirectoryName(song.Path)) is { Length: > 0 } directory ? directory : "Файлы";
-
-    private void OpenCollection(string title, IEnumerable<Song> songs)
-    {
-        collectionTitle = title;
-        collection = songs.ToList();
-        Navigate(Page.Collection);
-    }
-
-    private void RenderHome(IGrouping<string, Song>[] albums)
+    private void RenderHome(IEnumerable<LibraryGroup> albums)
     {
         Shortcuts.Visibility = Visibility.Visible;
         AddShortcut("Избранное", "\uEB51", 0, (_, _) => Navigate(Page.Favorites));
@@ -350,7 +340,7 @@ public partial class MainWindow : Window
         AddShortcut("Визуализатор", "\uE9D9", 4, OnSpectrum);
         AddShortcut("Очередь", "\uE90B", 5, (_, _) => Navigate(Page.Queue));
 
-        if (albums.Length == 0)
+        if (library.Count == 0)
         {
             var drop = new Border
             {
@@ -382,37 +372,42 @@ public partial class MainWindow : Window
             return;
         }
 
-        SectionTitle.Visibility = Visibility.Visible;
-        SectionTitle.Text = "Альбомы и подборки";
+        RenderAlbumCards(albums);
+    }
+
+    private void RenderAlbumCards(IEnumerable<LibraryGroup> albums)
+    {
         foreach (var (album, index) in albums.Select((item, index) => (item, index)))
         {
             var artwork = new ArtTile(index) { Height = 170, SnapsToDevicePixels = true };
             var cover = new Border { CornerRadius = new CornerRadius(8), Height = 170, Child = artwork };
             if (index < 12 && browsing != null)
-                _ = LoadCollectionCover(cover, album.First(), browsing.Token);
+                _ = LoadCollectionCover(cover, album.Songs[0], browsing.Token);
             var panel = new StackPanel();
             panel.Children.Add(cover);
             panel.Children.Add(new TextBlock
             {
-                Text = album.Key,
+                Text = album.Name,
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 15,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 9, 0, 3)
             });
-            var subtitle = album.First().Artist;
-            panel.Children.Add(Label(subtitle.Length == 0 ? $"{album.Count()} аудиофайлов" : subtitle, 12, (Brush)FindResource("Muted")));
+            panel.Children.Add(Label(album.Artist!, 12, (Brush)FindResource("Muted")));
             var button = new Button
             {
                 Content = panel,
                 Padding = new Thickness(0),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Margin = new Thickness(7, 0, 7, 19),
-                ToolTip = album.Key
+                ToolTip = album.Title
             };
-            button.Click += (_, _) => OpenCollection(album.Key, album);
+            button.Click += (_, _) => OpenCollection(album, Page.Albums);
             AlbumCards.Children.Add(button);
         }
+        if (AlbumCards.Children.Count == 0) return;
+        SectionTitle.Visibility = Visibility.Visible;
+        SectionTitle.Text = "Альбомы";
     }
 
     private void AddShortcut(string title, string glyph, int art, RoutedEventHandler click)
@@ -491,7 +486,7 @@ public partial class MainWindow : Window
             var title = Label(song.Title, 14);
             Grid.SetColumn(title, 1);
             inner.Children.Add(title);
-            var artist = Label(string.Join(" · ", new[] { song.Artist, song.Album, song.Year }.Where(s => !string.IsNullOrWhiteSpace(s))), 12, muted);
+            var artist = Label(string.Join(" · ", new[] { DisplayArtist(ArtistName(song)), song.Album, song.Year }.Where(s => !string.IsNullOrWhiteSpace(s))), 12, muted);
             artist.Margin = new Thickness(10, 0, 0, 0);
             Grid.SetColumn(artist, 2);
             inner.Children.Add(artist);

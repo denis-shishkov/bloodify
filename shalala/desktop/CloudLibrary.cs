@@ -126,13 +126,11 @@ public sealed partial class CloudLibrary
             var id = item.GetProperty("id").GetGuid();
             var catalog = item.GetProperty("source").GetString() == "catalog";
             var target = catalog ? "audio/" + item.GetProperty("track").GetInt64() : "listener/listen?id=" + id;
-            var parts = (item.GetProperty("name").GetString() ?? "Трек").Split(" — ", 2);
+            var label = item.GetProperty("name").GetString() ?? "Трек";
             var key = AudioPath(id);
             paths[key] = target;
             var tags = item.TryGetProperty("metadata", out var meta) ? meta.Deserialize<Dictionary<string, string>>() : null;
-            Songs.Add(new Song(tags?.GetValueOrDefault("title") ?? parts[^1],
-                tags?.GetValueOrDefault("artist") ?? (parts.Length == 2 ? parts[0] : "Shalala"), key)
-                { Album = tags?.GetValueOrDefault("album"), Year = tags?.GetValueOrDefault("year") });
+            Songs.Add(LocalTags.Describe(key, label, tags ?? new()));
             if (item.GetProperty("track") is { ValueKind: JsonValueKind.Number } track)
                 personal.TryAdd(track.GetInt64(), Songs[^1]);
         }
@@ -149,7 +147,8 @@ public sealed partial class CloudLibrary
             var id = track.GetInt64();
             var path = CatalogPath(id);
             paths[path] = "audio/" + id;
-            return new Song(Path.GetFileNameWithoutExtension(file), "Shalala", path);
+            var local = await Task.Run(() => LocalTags.Read(file, false));
+            return LocalTags.Describe(path, Path.GetFileNameWithoutExtension(file), local);
         }
         Guid audio;
         if (match.TryGetProperty("audio", out var own))

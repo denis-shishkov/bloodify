@@ -54,7 +54,7 @@ public partial class MainWindow
             var bytes = ProtectedData.Unprotect(File.ReadAllBytes(path), key, DataProtectionScope.CurrentUser);
             var saved = JsonSerializer.Deserialize<Playback>(bytes);
             if (saved?.Queue == null || saved.Index < 0 || saved.Index >= saved.Queue.Length) return;
-            var personal = CloudLibrary.Active.Songs.Select(s => s.Path).ToHashSet();
+            var personal = CloudLibrary.Active.Songs.ToDictionary(s => s.Path);
             var restored = new List<Song>();
             int index = -1;
             for (int i = 0; i < saved.Queue.Length; ++i)
@@ -63,11 +63,13 @@ public partial class MainWindow
                 if (song?.Path == null) continue;
                 if (IsStream(song.Path))
                 {
-                    if (!personal.Contains(song.Path) && !(long.TryParse(song.Path.Split('/')[^1], out var id)
+                    if (personal.TryGetValue(song.Path, out var current)) song = current;
+                    else if (!(long.TryParse(song.Path.Split('/')[^1], out var id)
                         && id > 0 && song.Path == CloudLibrary.CatalogPath(id))) continue;
                 }
                 else if (!Path.IsPathFullyQualified(song.Path) || !AudioExtensions.Contains(Path.GetExtension(song.Path))
                     || (i == saved.Index && !File.Exists(song.Path))) continue;
+                else song = LocalTags.RefreshSaved(song);
                 if (i == saved.Index) index = restored.Count;
                 restored.Add(song);
             }

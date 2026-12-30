@@ -83,6 +83,9 @@ public partial class MainWindow
         if (long.TryParse(tags.GetValueOrDefault("albumId"), out var album))
             await CloudLibrary.Active.LoadArtAsync(target, "albums", album, token);
         if (!token.IsCancellationRequested && target.Child != null &&
+            Uri.TryCreate(tags.GetValueOrDefault("releaseArt"), UriKind.Absolute, out var coverUrl))
+            await CloudLibrary.Active.LoadArtAsync(target, "albums", 0, token, coverUrl);
+        if (!token.IsCancellationRequested && target.Child != null &&
             long.TryParse(tags.GetValueOrDefault("artistId"), out var artist))
             await CloudLibrary.Active.LoadArtAsync(target, "artists", artist, token);
     }
@@ -116,7 +119,7 @@ public partial class MainWindow
         var song = infoSong = Current;
         KaraokeButton.IsEnabled = song != null;
         NowTitle.Text = song?.Title ?? "Музыка с устройства";
-        NowArtist.Text = song == null ? "Добавьте аудиофайлы" : song.Artist;
+        NowArtist.Text = song == null ? "Добавьте аудиофайлы" : DisplayArtist(ArtistName(song));
         NowArt.Background = ArtTile.Gradient(0);
         NowArt.Child = new ArtTile(0);
         nowDetails = song == null ? null : CloudLibrary.Active.TrackInfoAsync(song);
@@ -126,7 +129,7 @@ public partial class MainWindow
             var tags = await nowDetails;
             if (token.IsCancellationRequested) return;
             NowTitle.Text = tags["title"];
-            NowArtist.Text = string.Join(" · ", new[] { tags["artist"], tags.GetValueOrDefault("album"),
+            NowArtist.Text = string.Join(" · ", new[] { DisplayArtist(tags["artist"]), tags.GetValueOrDefault("album"),
                 tags.GetValueOrDefault("year") ?? tags.GetValueOrDefault("albumYear") }.Where(s => !string.IsNullOrWhiteSpace(s)));
             await Cover(NowArt, tags, token);
         }
@@ -213,7 +216,7 @@ public partial class MainWindow
                 var tags = await (Current?.Path == song.Path && nowDetails != null ? nowDetails : CloudLibrary.Active.TrackInfoAsync(song));
                 if (!window.IsVisible) return;
                 LyricFiles.Load(CloudLibrary.Active.Email + "|" + song.Path, tags);
-                name.Text = tags["title"]; artist.Text = tags["artist"];
+                name.Text = tags["title"]; artist.Text = DisplayArtist(tags["artist"]);
                 _ = Cover(cover, tags, lifetime.Token);
                 body.Children.Remove(status);
                 foreach (var (key, title) in new[] { ("album","Альбом"), ("year","Год"), ("albumYear","Год альбома"),
@@ -245,6 +248,8 @@ public partial class MainWindow
                 }
                 if (long.TryParse(tags.GetValueOrDefault("discogsMaster"), out var master) && master > 0)
                     Link("Discogs ↗", "https://www.discogs.com/master/" + master);
+                if (long.TryParse(tags.GetValueOrDefault("appleTrack"), out var songId) && songId > 0)
+                    Link("Apple Music ↗", "https://music.apple.com/us/song/" + songId);
                 int count = 0;
                 foreach (var field in new[] { "video", "clip0", "clip1", "clip2" })
                 {
@@ -254,7 +259,7 @@ public partial class MainWindow
                         Link($"Видео {++count} ↗", url.AbsoluteUri);
                 }
                 if (count == 0) Link("Искать клип ↗", "https://www.youtube.com/results?search_query=" +
-                    Uri.EscapeDataString(artist.Text + " " + name.Text + " official video"));
+                    Uri.EscapeDataString(tags["artist"] + " " + name.Text + " official video"));
                 if (tags.ContainsKey("clip0")) body.Children.Add(Text("Ссылки из Discogs по исполнителю и названию", 12, "#d4b8c2"));
                 if (tags.ContainsKey("offline")) body.Children.Add(Text("Каталог временно недоступен", 13));
                 var lyrics = tags.GetValueOrDefault("syncedLyrics") ?? tags.GetValueOrDefault("lyrics");
