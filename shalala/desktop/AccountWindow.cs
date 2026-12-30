@@ -24,6 +24,12 @@ internal sealed class AccountWindow : Window
         Foreground = Brushes.White; FontFamily = new FontFamily("Segoe UI"); FontSize = 14;
         form.Margin = new Thickness(32, 23, 32, 28);
         Content = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        ticket.TextChanged += (_, _) =>
+        {
+            if (action == "reset" && !pending &&
+                ticket.Text.Trim().StartsWith("https://preview.shalala.ru/music/account/activate#", StringComparison.Ordinal))
+                ShowForm("activate");
+        };
         Closing += (_, e) => e.Cancel = pending;
         Closed += (_, _) => { password.Clear(); repeat.Clear(); ticket.Clear(); if (DialogResult != true) cloud.Stop(); };
         ShowForm("login");
@@ -58,9 +64,11 @@ internal sealed class AccountWindow : Window
     void ShowForm(string mode)
     {
         form.Children.Clear(); action = mode;
-        password.Clear(); repeat.Clear(); ticket.Clear(); message.Text = "";
+        password.Clear(); repeat.Clear();
+        if (mode != "activate") ticket.Clear();
+        message.Text = "";
         Text(mode switch { "login" => "Войти в Shalala", "register" => "Регистрация", "recover" => "Восстановить пароль", "activate" => "Завершить регистрацию", _ => "Новый пароль" }, 26);
-        if (mode == "login") Text("Ваши лайки и плейлисты будут доступны на других устройствах.");
+        if (mode == "login") Text("Впервые в новой Shalala? Создайте профиль по электронной почте. Пароли со старого сайта не перенесены.");
         if (mode is "activate" or "reset") Input("Ссылка или код из письма", ticket);
         else Input("Электронная почта", email);
         if (mode == "activate") Input("Ваше имя", name);
@@ -81,6 +89,7 @@ internal sealed class AccountWindow : Window
         else
         {
             if (mode is "register" or "recover") ActionButton("У меня есть ссылка", mode == "register" ? "activate" : "reset");
+            if (mode == "reset") ActionButton("У меня код регистрации", "activate");
             ActionButton("Вернуться ко входу", "login");
         }
     }
